@@ -607,10 +607,16 @@ typedef struct xh_input_source {
   int        fd;
   int      (*read_state)(struct xh_input_source *s, xh_input_state *state);   // 0 when read
   unsigned   slot, sent_keys, began, frame_began, drops;
+  bool       wake;                                // this device's KEY_WAKEUP (the touch IC's double tap) is taken: xh_input_wake_gesture
+  int64_t    wake_ns;                             // the last double tap that became a side-key press, 0 = none
+  unsigned   wakes;
   int32_t    sent_id[XH_INPUT_SLOTS];             // the tracking id the guest was last sent per slot
   xh_input_timing timing;
 } xh_input_source;
 extern void (*xh_input_power_key)(void);
+#define XH_INPUT_WAKE_GAP_NS 800000000            // a double tap within this of the last one that woke the guest is dropped
+extern bool (*xh_input_wake_gesture)(void);      // true: the panel is dark, a double tap is to wake the guest; NULL: never
+extern const char *xh_input_wake_name;           // set before xh_input_start: the touchscreen whose double tap is taken; NULL or "": none
 extern void (*xh_input_touch_frame)(void);       // each touch frame of a gesture, the lift's too (the touch boost); NULL: none
 void  xh_input_source_init(xh_input_source *s, xh_virtio *dev, const char *name, bool touch);
 // Events read at now_ns (CLOCK_MONOTONIC) = now_counter (the guest's mach_absolute_time, hz ticks a second: CNTVCT through

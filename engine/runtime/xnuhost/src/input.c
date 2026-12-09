@@ -33,7 +33,7 @@
 // ---- the filter of one device's events (portable: tests/test_xnuhost.c) ----------------------------
 // Linux's event codes (linux/input-event-codes.h), spelled out so that this part builds on any host.
 enum { EV_SYN_ = 0, EV_KEY_ = 1, EV_ABS_ = 3, EV_MSC_ = 4, SYN_REPORT_ = 0, SYN_DROPPED_ = 3, MSC_TIMESTAMP_ = 5,
-       KEY_MUTE_ = 113, KEY_VOLUMEDOWN_ = 114, KEY_VOLUMEUP_ = 115, KEY_POWER_ = 116, KEY_HOMEPAGE_ = 172, BTN_TOUCH_ = 0x14a,
+       KEY_MUTE_ = 113, KEY_VOLUMEDOWN_ = 114, KEY_VOLUMEUP_ = 115, KEY_POWER_ = 116, KEY_WAKEUP_ = 143, KEY_HOMEPAGE_ = 172, BTN_TOUCH_ = 0x14a,
        ABS_MT_SLOT_ = 0x2f, ABS_MT_TOUCH_MAJOR_ = 0x30, ABS_MT_POSITION_X_ = 0x35, ABS_MT_POSITION_Y_ = 0x36,
        ABS_MT_TRACKING_ID_ = 0x39, ABS_MT_PRESSURE_ = 0x3a };
 static const uint16_t side_keys[3] = { KEY_VOLUMEDOWN_, KEY_VOLUMEUP_, KEY_POWER_ };
@@ -190,6 +190,23 @@ void xh_input_feed(xh_input_source *s, const xh_input_ev *ev, unsigned n, int64_
       if (s->touch) send_event(s, EV_MSC_, MSC_TIMESTAMP_, (int32_t)scan_ticks(v->time_ns, now_ns, now_counter, hz));
       send_event(s, EV_SYN_, SYN_REPORT_, 0);
       if (s->touch) count_frame(s, v->time_ns, now_ns);
+    } else if (v->type == EV_KEY_ && v->code == KEY_WAKEUP_) {
+      // The touch IC's own double tap, which it reports while it sleeps with the panel (Samsung's sec_touchscreen in its low-power
+      // state: seen on the S25 Ultra, 2026-12-09). The guest is not taught a gesture: while the panel is dark it gets one press
+      // and release of the side key, which is how it is woken anyway. Only the press counts (the IC sends the release at once and
+      // never a repeat), not with the panel lit (the hook says), and not again within XH_INPUT_WAKE_GAP_NS: a second double tap
+      // before the guest has lit the panel would be a second press, which turns the display off again.
+      if (!s->wake || v->value != 1 || !xh_input_wake_gesture) continue;
+      if (s->wake_ns && now_ns - s->wake_ns < XH_INPUT_WAKE_GAP_NS) continue;
+      if (!xh_input_wake_gesture()) continue;
+      s->wake_ns = now_ns;
+      s->wakes++;
+      if (xh_input_power_key) xh_input_power_key();
+      send_event(s, EV_KEY_, KEY_POWER_, 1);
+      send_event(s, EV_SYN_, SYN_REPORT_, 0);
+      send_event(s, EV_KEY_, KEY_POWER_, 0);
+      send_event(s, EV_SYN_, SYN_REPORT_, 0);
+      LOGI("input: %s: double tap while the panel is dark: the side key pressed and released for the guest (%u so far)", s->name, s->wakes);
     } else if (v->type == EV_KEY_) {
       // The side keys, and the two the guest also takes from a host that has them (OneiOSSideKeys.inc): Home, the ringer.
       bool side = v->code == KEY_VOLUMEDOWN_ || v->code == KEY_VOLUMEUP_ || v->code == KEY_POWER_ || v->code == KEY_MUTE_ || v->code == KEY_HOMEPAGE_;
@@ -206,6 +223,9 @@ void xh_input_feed(xh_input_source *s, const xh_input_ev *ev, unsigned n, int64_
 // Called on the side key's press, before the guest has it: the brightness bridge lights a panel iOS left dark.
 void (*xh_input_power_key)(void);
 void (*xh_input_touch_frame)(void);
+// Asked at a double tap of a source that has `wake`: true when the panel is dark now, so the tap is to wake the guest.
+bool (*xh_input_wake_gesture)(void);
+const char *xh_input_wake_name;
 
 void xh_input_source_init(xh_input_source *s, xh_virtio *dev, const char *name, bool touch)
 {
@@ -327,8 +347,12 @@ int xh_input_start(xh_virtio *dev, unsigned width, unsigned height)
       snprintf(ranges, sizeof ranges, " (x %d..%d, y %d..%d, %d slots, major 0..%d, pressure 0..%d%s)", x.minimum, x.maximum, y.minimum,
                y.maximum, slots.maximum + 1, major.maximum, pressure.maximum, monotonic ? "" : "; event times not on CLOCK_MONOTONIC");
     }
-    LOGI("input: %s \"%s\"%s%s%s", path, name, touch ? " touch" : "", ranges, keys ? " keys" : "");
+    // The double tap (above): only on the touchscreen main names (xh_input_wake_name: the port said touch.wake_gesture=1 and
+    // this is its touch.ic_name), and only when that device can report the key at all.
+    bool wake = touch && xh_input_wake_name && *xh_input_wake_name && !strcmp(xh_input_wake_name, name) && bit(key, KEY_WAKEUP);
+    LOGI("input: %s \"%s\"%s%s%s%s", path, name, touch ? " touch" : "", ranges, keys ? " keys" : "", wake ? "; its double tap wakes the guest while the panel is dark" : "");
     xh_input_source_init(&sources[nfds], dev, touch ? "touch" : name, touch);
+    sources[nfds].wake = wake;
     sources[nfds].fd = fd;
     sources[nfds].read_state = read_state;
     fds[nfds++] = (struct pollfd){ .fd = fd, .events = POLLIN };

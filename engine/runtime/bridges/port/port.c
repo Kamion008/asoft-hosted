@@ -29,7 +29,7 @@ static const char *const known[] = {
   "thermal.skin", "thermal.skin_hyst", "thermal.skin_on_power", "thermal.soc", "thermal.soc_hyst", "thermal.battery",
   "thermal.battery_hyst", "thermal.skin_step_from", "thermal.step_util", "thermal.heat", "thermal.heat_hyst",
   "battery.cycle_node", "battery.charge_limit", "brightness.halve_at", "sensors.als_name", "sensors.als_scale",
-  "touch.wake_dir", "touch.wake_prefix", "touch.ic_name", "touch.wake_node", "haptics.device_name", "gpu.dev", "gpu.sysfs",
+  "touch.wake_dir", "touch.wake_prefix", "touch.ic_name", "touch.wake_node", "touch.wake_gesture", "haptics.device_name", "gpu.dev", "gpu.sysfs",
   "clocks.cpu_limit_dir", "clocks.gpu_cap", "clocks.gpu_cap_table", "watchdog.devices",
   "back.composer", "back.restart_services", "back.zygote_extra", "back.launcher",
   "bluetooth.address_file", "bluetooth.hal", "bluetooth.hidl_max", "bluetooth.hal_instance",

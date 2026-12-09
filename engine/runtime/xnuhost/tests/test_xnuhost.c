@@ -1441,6 +1441,16 @@ static unsigned input_take(driver *d, test_ev *out, unsigned max)
   return n;
 }
 
+static bool wake_dark;
+static unsigned wake_asked;
+static bool wake_hook(void) { wake_asked++; return wake_dark; }
+// What the guest got since the last take: how many key events of @code.
+static unsigned count_code(driver *d, test_ev *got, uint16_t code)
+{
+  unsigned n = input_take(d, got, 32), c = 0;
+  for (unsigned i = 0; i < n; i++) c += got[i].type == 1 && got[i].code == code;
+  return c;
+}
 static xh_input_state fake_state;
 static int fake_read_state(xh_input_source *s, xh_input_state *state) { (void)s; *state = fake_state; return 0; }
 
@@ -1503,6 +1513,41 @@ static void test_input_filter(void)
   xh_input_feed(&s, up, 2, real + 2, counter, hz);
   CHECK(!s.timing.frames);
   input_take(&d, got, 32);
+  // The touch IC's double tap (KEY_WAKEUP 143): nothing while the source does not take it, nothing while the panel is lit,
+  // one side-key press and release while it is dark, none again within 0.8 s, one again after that. A repeat (2) and the
+  // release (0) never count.
+  {
+    const int64_t t0 = now + 5000000000;
+    const xh_input_ev dtap[] = { { t0, 1, 143, 1 }, { t0, 0, 0, 0 }, { t0, 1, 143, 2 }, { t0, 1, 143, 0 }, { t0, 0, 0, 0 } };
+    wake_asked = 0; wake_dark = true;
+    xh_input_wake_gesture = wake_hook;
+    xh_input_feed(&s, dtap, 5, t0, counter, hz);                       // the source does not take the key
+    CHECK(count_code(&d, got, 116) == 0 && wake_asked == 0);
+    s.wake = true;
+    xh_input_wake_gesture = NULL;                                      // no hook: off
+    xh_input_feed(&s, dtap, 5, t0, counter, hz);
+    CHECK(count_code(&d, got, 116) == 0);
+    xh_input_wake_gesture = wake_hook;
+    wake_dark = false;                                                 // the panel is lit
+    xh_input_feed(&s, dtap, 5, t0, counter, hz);
+    CHECK(count_code(&d, got, 116) == 0 && wake_asked == 1 && s.wakes == 0);
+    wake_dark = true;
+    xh_input_feed(&s, dtap, 5, t0 + 1000000, counter, hz);            // dark: one press, one release
+    unsigned nk = input_take(&d, got, 32), press = 0, release = 0, at_press = 99, at_release = 99;
+    for (unsigned i = 0; i < nk; i++)
+      if (got[i].type == 1 && got[i].code == 116) { if (got[i].value == 1) { press++; at_press = i; } else if (got[i].value == 0) { release++; at_release = i; } }
+    CHECK(press == 1 && release == 1 && at_press < at_release && s.wakes == 1);
+    CHECK(at_press + 1 < nk && got[at_press + 1].type == 0 && at_release + 1 < nk && got[at_release + 1].type == 0);   // each in its own report
+    xh_input_feed(&s, dtap, 5, t0 + 1000000 + 799000000, counter, hz);  // again within 0.8 s: dropped, the hook is not even asked
+    CHECK(count_code(&d, got, 116) == 0 && wake_asked == 2 && s.wakes == 1);
+    xh_input_feed(&s, dtap, 5, t0 + 1000000 + 800000000, counter, hz);  // 0.8 s later: once more
+    CHECK(count_code(&d, got, 116) == 2 && s.wakes == 2);
+    const xh_input_ev other[] = { { t0, 1, 143, 2 }, { t0, 1, 143, 0 }, { t0, 0, 0, 0 } };
+    xh_input_feed(&s, other, 3, t0 + 9000000000, counter, hz);         // a repeat and a release alone: nothing
+    CHECK(count_code(&d, got, 116) == 0 && s.wakes == 2);
+    xh_input_wake_gesture = NULL;
+    s.wake = false;
+  }
   // A key device: the side keys pass, other keys and touch codes do not; after a drop the keys are read again.
   xh_input_source k;
   xh_input_source_init(&k, d.dev, "keys", false);

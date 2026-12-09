@@ -97,6 +97,8 @@ void br_bright_info_get(const br_bright *b, br_bright_info *out);
 void br_bright_set(br_bright *b, uint32_t level, bool linear, uint32_t fade_ms);
 // iOS's last level above 0 again when the panel is dark at level 0 (the side key's press); true when it did that.
 bool br_bright_wake(br_bright *b);
+// True while iOS's level is 0: it keeps the panel dark (and, where touch_sleep, the touch IC in its low-power state).
+bool br_bright_dark(br_bright *b);
 // The node's value written last (the saved one before the first set).
 uint32_t br_bright_current(br_bright *b);
 // Where the panel is now on the slider's scale (the squared curve undone), 0..BR_BRIGHT_FULL.

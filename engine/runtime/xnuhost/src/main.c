@@ -224,6 +224,8 @@ static br_camera *camera;          // the camera helper process (runtime/bridges
 static br_bright *brightness;     // the panel's backlight and the light sensor (runtime/bridges/brightness)
 
 // The side key pressed while iOS keeps the panel dark: the last lit level and the touch IC back (br_bright_wake).
+// The touch IC's double tap wakes the guest only while iOS keeps the panel dark (xh_input_wake_gesture).
+static bool panel_dark(void) { return brightness && br_bright_dark(brightness); }
 static void power_key_wake(void)
 {
   if (brightness && br_bright_wake(brightness))
@@ -457,6 +459,8 @@ static int boot(void)
   if (!input || !xh_virtio_gpu_create_3d(XL_BOARD_VIRTIO + ndev * XL_BOARD_VIRTIO_SIZE, XL_BOARD_VIRTIO_SPI + ndev, fb_width, fb_height, gpu3d)) return -1;
   kinds[ndev++] = XL_DEV_GPU;
   if (*config.session) xh_virtio_gpu_trace_folder(config.session);
+  // The touch IC's double tap (input.c): where the port turns it on, for the touchscreen the port names.
+  if (br_port_int_or("touch.wake_gesture", 0, 1, 0) == 1) xh_input_wake_name = br_port_text_or("touch.ic_name", BR_SHAPE_INPUT_NAME, "");
   if (config.input && xh_input_start(input, fb_width, fb_height)) LOGE("input: could not start; continuing without");
   if (config.input_socket && xh_input_socket_start(input, config.session, fb_width, fb_height)) return -1;   // before the script: its abs lines win
   if (xh_input_script_start(input, config.input_script)) return -1;
@@ -539,6 +543,7 @@ static int boot(void)
       else LOGI("brightness: off: overlay has no session folder to publish the level into");
     }
     if (brightness) xh_input_power_key = power_key_wake;
+    if (brightness && !bs.overlay) xh_input_wake_gesture = panel_dark;      // not in an app: Android has the touchscreen there
     if (bs.battery) {
       br_battery_options from = { 0 };
       char copy[600];

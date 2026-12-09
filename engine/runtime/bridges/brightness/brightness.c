@@ -510,6 +510,15 @@ void br_bright_set(br_bright *b, uint32_t level, bool linear, uint32_t fade_ms)
 // back on a wake only as DisplayBrightness, a float that reaches the kernel as the integer 0
 // (drivers/brightness/README.md, "DisplayBrightness"), so after a lock the panel stayed dark and the touch IC asleep
 // (the Galaxy S25 Ultra, 2026-11-13). A press while the panel is lit changes nothing: iOS sends the 0 itself.
+bool br_bright_dark(br_bright *b)
+{
+  if (!b || !b->info.panel) return false;
+  pthread_mutex_lock(&b->lock);
+  bool dark = b->target == 0;
+  pthread_mutex_unlock(&b->lock);
+  return dark;
+}
+
 bool br_bright_wake(br_bright *b)
 {
   if (!b || !b->info.panel) return false;
