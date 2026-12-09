@@ -53,6 +53,14 @@ built program links Unicorn 2.1.4, which makes it a GPL-2.0 program; its source 
 `sapd/patches/unicorn-ios.patch`. Apple's four files the service needs are not here and are never shipped: the service
 fetches them from Apple on the phone. The scripts name `tools/sapd`, OneiOS's path for this folder.
 
+Checked on 2026-12-09 from a fresh clone (`sapd/asoft/scripts/clean-clone-check.sh`, about 40 s and 220 MB on our PC):
+Unicorn, `sapd-ios` and the two hook libraries come out byte for byte as shipped in the boot add-on, when the build
+runs at the path the shipped one had (the program holds source paths; at another path the hook libraries are still
+identical and `sapd-ios` differs in those bytes only by that cause, as far as we looked). From outside the clone the
+build takes what is not ours to hold: Unicorn 2.1.4, hakios's three files at 507298ae, the crates of `Cargo.lock`,
+clang 23, Apple's ld64 for Linux, a macOS SDK, and the stub set made from the phone's own iOS 27 dyld cache
+(`sapd/toolchain/scripts/ios/make-tbds.py`). The script holds one PC's paths.
+
 ## Licences
 
 `LICENSES.md`. In short: MIT, except the kernel patches (the licence of the XNU files they change, APSL 2.0), a few
