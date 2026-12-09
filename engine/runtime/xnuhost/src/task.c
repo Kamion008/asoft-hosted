@@ -824,7 +824,15 @@ int64_t xh_task_read(uint64_t handle, uint64_t va, void *buffer, uint64_t size)
   if (!t || t->dead) return -ESRCH;
   flush_pending(t);
   struct iovec local = { buffer, size }, remote = { (void *)(uintptr_t)va, size };
-  ssize_t n = process_vm_readv(t->pid, &local, 1, &remote, 1, 0);
+  // The kernel's buffer may be in its own range, whose host mappings a flush gives back (mem.c): a system call does not
+  // fault there, it fails or stops short. Mapped first, and once more when a flush came between.
+  ssize_t n;
+  for (int again = 0;; again++) {
+    const uint32_t gen = xh_kva_generation();
+    xh_kva_touch(buffer, size);
+    n = process_vm_readv(t->pid, &local, 1, &remote, 1, 0);
+    if (xh_kva_generation() == gen || again == 3) break;
+  }
   return n < 0 ? -errno : n;
 }
 
@@ -834,7 +842,13 @@ int64_t xh_task_write(uint64_t handle, uint64_t va, const void *buffer, uint64_t
   if (!t || t->dead) return -ESRCH;
   flush_pending(t);
   struct iovec local = { (void *)(uintptr_t)buffer, size }, remote = { (void *)(uintptr_t)va, size };
-  ssize_t n = process_vm_writev(t->pid, &local, 1, &remote, 1, 0);
+  ssize_t n;
+  for (int again = 0;; again++) {              // as in xh_task_read
+    const uint32_t gen = xh_kva_generation();
+    xh_kva_touch(buffer, size);
+    n = process_vm_writev(t->pid, &local, 1, &remote, 1, 0);
+    if (xh_kva_generation() == gen || again == 3) break;
+  }
   return n < 0 ? -errno : n;
 }
 

@@ -129,6 +129,7 @@ static uint8_t *find_record(struct k_sigcontext *mc, uint32_t magic)
 
 void xs_handler(int signo, struct k_siginfo *info, struct k_ucontext *uc);
 void xs_restorer(void);
+static long mmap_under_limit(struct xs_config *config, unsigned long va, unsigned long size, unsigned long prot, unsigned long flags, long fd, unsigned long offset);
 __asm__(".text\n.globl xs_restorer\n.type xs_restorer,%function\nxs_restorer:\n  mov x8, #139\n  svc #0\n");
 
 void xs_handler(int signo, struct k_siginfo *info, struct k_ucontext *uc)
@@ -205,8 +206,9 @@ void xs_handler(int signo, struct k_siginfo *info, struct k_ucontext *uc)
   if (nops) {
     struct xs_op *ops = (struct xs_op *)((uint8_t *)tp + XS_OPS_OFF);
     for (uint32_t i = 0; i < nops && i < XS_THREAD_OPS; i++) {
-      long r = ops[i].op == XS_OP_MAP ? sys(NR_mmap, ops[i].va, ops[i].size, ops[i].prot & 7, MAP_SHARED | MAP_FIXED, config->ram_fd, ops[i].offset) :
+      long r = ops[i].op == XS_OP_MAP ? mmap_under_limit(config, ops[i].va, ops[i].size, ops[i].prot & 7, MAP_SHARED | MAP_FIXED, config->ram_fd, ops[i].offset) :
                ops[i].op == XS_OP_UNMAP ? sys(NR_munmap, ops[i].va, ops[i].size) : -38;
+      if (r == -12 && ops[i].op == XS_OP_UNMAP) r = sys(NR_munmap, 0, config->base);   // cutting a mapping in two needed one more
       ops[i].result = r > 0 ? 0 : r;
     }
     tp->nops = 0;
@@ -268,13 +270,28 @@ __asm__(".text\n.globl xs_clone\n.type xs_clone,%function\n"
         "  mov x0, x9\n"
         "  b xs_thread_start\n");
 
+// vm.max_map_count (65530 unless root raised it; 2026-12-10). The task's maps are single pages of the RAM memfd, a
+// Linux mapping each: a task that touched 250 MB had 70,926 of them three minutes into a start, its next mmap and its
+// next thread failed with ENOMEM, and the kernel panicked (A#652-#659). The mappings below the region are only a TLB of
+// the kernel's page tables (task.c, map-trim): at ENOMEM all of them go, in one munmap that cuts no mapping in two and
+// so needs no mapping more, and the call is made again. What the task touches next faults and the kernel fills it.
+static long mmap_under_limit(struct xs_config *config, unsigned long va, unsigned long size, unsigned long prot, unsigned long flags, long fd, unsigned long offset)
+{
+  long r = sys(NR_mmap, va, size, prot, flags, fd, offset);
+  if (r == -12) {
+    sys(NR_munmap, 0, config->base);
+    r = sys(NR_mmap, va, size, prot, flags, fd, offset);
+  }
+  return r;
+}
+
 static long new_thread(struct xs_config *config, uint64_t index, uint64_t offset)
 {
   if (index >= XS_MAX_THREADS) return -22;
   unsigned long area = config->base + XS_THREADS_OFF + index * XS_AREA_SIZE;
-  long r = sys(NR_mmap, area, XS_SLOT_SIZE, PROT_RW, MAP_SHARED | MAP_FIXED, config->trap_fd, offset);
+  long r = mmap_under_limit(config, area, XS_SLOT_SIZE, PROT_RW, MAP_SHARED | MAP_FIXED, config->trap_fd, offset);
   if (r < 0) return r;
-  r = sys(NR_mmap, area + XS_SIGSTACK_OFF, XS_SIGSTACK_SIZE, PROT_RW, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+  r = mmap_under_limit(config, area + XS_SIGSTACK_OFF, XS_SIGSTACK_SIZE, PROT_RW, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
   if (r < 0) return r;
   struct xs_trap_page *tp = (struct xs_trap_page *)area;
   r = xs_clone(CLONE_THREAD_FLAGS, area + XS_SIGSTACK_OFF + XS_SIGSTACK_SIZE, &tp->tid, tp);
@@ -289,8 +306,11 @@ static __attribute__((noreturn)) void service(struct xs_config *config, struct x
     for (uint32_t i = 0; i < sp->count && i < XS_OPS_MAX; i++) {
       struct xs_op *op = &sp->ops[i];
       if (op->op == XS_OP_MAP)
-        op->result = sys(NR_mmap, op->va, op->size, op->prot & 7, MAP_SHARED | MAP_FIXED, config->ram_fd, op->offset);
-      else if (op->op == XS_OP_UNMAP) op->result = sys(NR_munmap, op->va, op->size);
+        op->result = mmap_under_limit(config, op->va, op->size, op->prot & 7, MAP_SHARED | MAP_FIXED, config->ram_fd, op->offset);
+      else if (op->op == XS_OP_UNMAP) {
+        op->result = sys(NR_munmap, op->va, op->size);
+        if (op->result == -12) op->result = sys(NR_munmap, 0, config->base);   // cutting a mapping in two needed one more
+      }
       else if (op->op == XS_OP_PROTECT) op->result = sys(NR_mprotect, op->va, op->size, op->prot & 7);
       else if (op->op == XS_OP_CLONE) op->result = new_thread(config, op->va, op->offset);
       else if (op->op == XS_OP_EXIT) sys(NR_exit_group, 0);

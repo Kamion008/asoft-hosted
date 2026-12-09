@@ -302,6 +302,14 @@ int  xh_mem_kva(void);
 int64_t xh_mem_kernel_map(uint64_t va, uint64_t size, uint32_t prot, uint64_t phys);
 int64_t xh_mem_kernel_unmap(uint64_t va, uint64_t size);
 void xh_mem_map_limit(void);                       // raises vm.max_map_count when it can
+// The kernel's own range under vm.max_map_count (mem.c, "the kernel's range as a TLB with a size").
+bool xh_kva_fault(uint64_t addr, int access);                          // SIGSEGV: a page a flush took is mapped again; run the access again
+void xh_kva_pin(unsigned cpu, uint64_t addr, uint64_t size);   // mapped and kept until xh_kva_unpin: the signal handler's writes
+void xh_kva_unpin(unsigned cpu);
+void xh_kva_touch(const void *buffer, uint64_t size);          // a kernel buffer for a system call: mapped now
+uint32_t xh_kva_generation(void);                  // moves at every flush
+void xh_kva_flush(bool full);
+void xh_kva_tick(void);                            // the main loop, once a second
 // Host pointer for guest physical [pa, pa+len), NULL if not inside RAM.
 void *xh_ram(uint64_t pa, uint64_t len);
 // ram_discard (discard.c): pages the guest gave back, a hole punched in the RAM memfd. Counted for the log's

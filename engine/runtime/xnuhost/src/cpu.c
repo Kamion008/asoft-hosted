@@ -213,6 +213,9 @@ static void divert(xh_vcpu *v, ucontext_t *uc, uint32_t kind, void *upcall, uint
 {
   mcontext_t *mc = &uc->uc_mcontext;
   struct xh_frame *frame = (struct xh_frame *)((mc->sp - 256 - sizeof *frame) & ~15ull);
+  // The frame goes onto the interrupted kernel stack, from a handler that has every signal blocked: the pages are
+  // mapped first and no flush of the kernel's range takes them until the frame is written (mem.c).
+  xh_kva_pin(v->cpu.index, (uint64_t)(uintptr_t)frame, mc->sp - (uint64_t)(uintptr_t)frame);
   memcpy(frame->x, mc->regs, sizeof frame->x);
   frame->sp = mc->sp;
   frame->pc = mc->pc;
@@ -234,6 +237,7 @@ static void divert(xh_vcpu *v, ucontext_t *uc, uint32_t kind, void *upcall, uint
   mc->sp = (uint64_t)(uintptr_t)frame;
   mc->pc = (uint64_t)(uintptr_t)xh_upcall_tramp;
   v->stat_irqs++;
+  xh_kva_unpin(v->cpu.index);
 }
 
 static void maybe_interrupt(xh_vcpu *v, ucontext_t *uc)
@@ -338,6 +342,14 @@ void xh_cpu_signal(int signo, siginfo_t *info, void *context, struct xh_cpu *cpu
     errno = saved_errno;
     return;
   }
+  // A page of the kernel's own range that a flush gave back (mem.c): mapped again, and the access runs again. Kernel
+  // code or a host call reading a kernel buffer, any thread; the kernel never hears of it.
+  if (signo == SIGSEGV || signo == SIGBUS) {
+    // The access that failed, for xh_kva_fault: from the syndrome of a data or an instruction abort; 0 when it is none.
+    const uint64_t syndrome = esr_of(uc), ec = syndrome >> 26 & 0x3f;
+    const int access = ec == 0x24 || ec == 0x25 ? (syndrome & 0x40 ? XH_PROT_WRITE : XH_PROT_READ) : ec == 0x20 || ec == 0x21 ? XH_PROT_EXEC : 0;
+    if (xh_kva_fault((uint64_t)(uintptr_t)info->si_addr, access)) { errno = saved_errno; return; }
+  }
   // A synchronous trap. In host context (ours or a non-vCPU thread's) it is a bug of xnuhost.
   if (!v || v->cpu.in_host) host_fault(signo, info, uc, v ? "fault inside a host call: signal, address" : "fault on a host thread: signal, address");
 
@@ -394,6 +406,9 @@ void xh_cpu_frame_resume(xh_vcpu *v, const struct xh_frame *frame)
   // Linux's own signal return restores every register at once; build the frame it expects
   // (arch/arm64/kernel/signal.c: struct rt_sigframe = siginfo, ucontext) on the host stack.
   struct { siginfo_t info; ucontext_t uc; } __attribute__((aligned(16))) sf;
+  // The frame is kernel memory (its stack): what is needed of it after the signals are blocked is read now, while a
+  // page of it that a flush took can still fault and come back (mem.c).
+  const uint32_t frame_masked = frame->irq_masked, frame_kind = frame->kind;
   memset(&sf.info, 0, sizeof sf.info);
   memset(&sf.uc, 0, offsetof(ucontext_t, uc_mcontext));
   sf.uc.uc_stack.ss_sp = v->sig_stack + 0x10000;
@@ -423,12 +438,12 @@ void xh_cpu_frame_resume(xh_vcpu *v, const struct xh_frame *frame)
   // which stays pending until the signal return opens the mask, and then diverts the resumed
   // context into the interrupt upcall. Not after an interrupt upcall that acknowledged nothing (a
   // kernel with no handler for this CPU yet): that would only come straight back.
-  if (!frame->irq_masked && __atomic_load_n(&v->cpu.irq_pending, __ATOMIC_ACQUIRE) &&
-      (frame->kind != XH_FRAME_IRQ || __atomic_load_n(&v->stat_acks, __ATOMIC_RELAXED) != v->acks_mark)) {
+  if (!frame_masked && __atomic_load_n(&v->cpu.irq_pending, __ATOMIC_ACQUIRE) &&
+      (frame_kind != XH_FRAME_IRQ || __atomic_load_n(&v->stat_acks, __ATOMIC_RELAXED) != v->acks_mark)) {
     v->stat_reraised++;
     syscall(SYS_tgkill, getpid(), v->tid, SIG_KICK);
   }
-  xh_arch_sigreturn(&v->cpu, &sf, v->cpu.kernel_tpidr, 0, frame->irq_masked);
+  xh_arch_sigreturn(&v->cpu, &sf, v->cpu.kernel_tpidr, 0, frame_masked);
 }
 
 // ---- threads ------------------------------------------------------------------------------------

@@ -1072,6 +1072,7 @@ int main(int argc, char **argv)
     xh_perf_tick();                         // "perf:" lines every perf-log seconds
     host_memory_tick(false);                // "memory: host MemAvailable" every host-mem-log seconds
     xh_tasks_trim_tick();                   // map-trim: idle tasks' host mappings, once a second
+    xh_kva_tick();                          // the kernel's own host mappings under vm.max_map_count
     // Until the guest's display driver presents, show what its kernel console draws.
     xh_display *d = xh_display_get();
     uint8_t *fb = xh_ram(boot_fb_pa, (uint64_t)fb_width * fb_height * 4);
