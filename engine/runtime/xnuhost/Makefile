@@ -20,8 +20,8 @@ ARM64_RUN := $(if $(ARM64_NATIVE),,$(QEMU))
 WARN := -Wall -Wextra -Werror
 INC := -Iinclude -Isrc -Istub -I../loader/include -I../bridges/include -I../../drivers/bridge -I../../drivers/camera
 CFLAGS ?= -O2 -g
-SRC := main log perf frame_path config insn mem discard mmio gic sysreg uart blk imageset virtio virtio_blk virtio_input virtio_gpu gpu3d display input input_script input_socket cpu hostcalls task viewbench threads
-PORTABLE := log perf frame_path config insn discard mmio gic sysreg uart blk imageset virtio virtio_blk virtio_input input input_script input_socket virtio_gpu gpu3d cpu task threads
+SRC := main log perf frame_path config insn mem discard mmio gic sysreg uart blk imageset virtio virtio_blk virtio_input virtio_gpu gpu3d display input input_script input_socket cpu hostcalls task viewbench threads lifeline
+PORTABLE := log perf frame_path config insn discard mmio gic sysreg uart blk imageset virtio virtio_blk virtio_input input input_script input_socket virtio_gpu gpu3d cpu task threads lifeline
 LOADER_SRC := $(wildcard ../loader/src/*.c)
 # The port file's store (bridges/port/port.c, bridges/port.h): config.c reads the `port` setting through it, and so does gpu3d_kgsl.c. The
 # xnuhost binary gets it from libonebridges.a; a host test that links config.c or gpu3d_kgsl.c compiles it in. It logs through br_log,
@@ -190,6 +190,11 @@ $(H)/test_threads: tests/test_threads.c src/threads.c src/log.c $(HDR)
 	@mkdir -p $(H)
 	$(CC) -std=gnu11 -O1 -g $(WARN) $(INC) -fsanitize=address,undefined tests/test_threads.c src/threads.c src/log.c -lpthread -o $@
 
+# lifeline.c: ASOFT_LIFE_FD's watcher and the data folder's lock wait (2026-12-10).
+$(H)/test_lifeline: tests/test_lifeline.c src/lifeline.c src/log.c $(HDR)
+	@mkdir -p $(H)
+	$(CC) -std=gnu11 -O1 -g $(WARN) $(INC) -fsanitize=address,undefined tests/test_lifeline.c src/lifeline.c src/log.c -lpthread -o $@
+
 # The guest console's display power lines (log.c): the parser, and the hook xh_log_raw hands them to.
 $(H)/test_console_power: tests/test_console_power.c src/log.c $(HDR)
 	@mkdir -p $(H)
@@ -293,13 +298,14 @@ runwindow-arm64: $(A)/xnuhost $(A)/testimage/kernel.kc
 
 # (runwindow-arm64 has its own data folder: make test -j runs it beside check-arm64, and two xnuhosts cannot share one.)
 # The tests create devices and never free them: leak detection off, the other checks on.
-test: $(H)/test_xnuhost $(H)/test_display_mode $(H)/test_viewbench $(H)/test_input_socket $(H)/test_console_power $(H)/test_threads $(H)/test_imageset $(H)/test_blobcache $(TEST_DRM2KGSL) $(TEST_GPU_LEAKS) check-arm64 check-overlay check-gpu-guard check-stubcopy runwindow-arm64
+test: $(H)/test_xnuhost $(H)/test_display_mode $(H)/test_viewbench $(H)/test_input_socket $(H)/test_console_power $(H)/test_threads $(H)/test_lifeline $(H)/test_imageset $(H)/test_blobcache $(TEST_DRM2KGSL) $(TEST_GPU_LEAKS) check-arm64 check-overlay check-gpu-guard check-stubcopy runwindow-arm64
 	ASAN_OPTIONS=detect_leaks=0 $(H)/test_xnuhost
 	ASAN_OPTIONS=detect_leaks=0 $(H)/test_display_mode
 	$(H)/test_viewbench
 	$(H)/test_input_socket
 	$(H)/test_console_power
 	$(H)/test_threads
+	$(H)/test_lifeline
 	$(if $(TEST_DRM2KGSL),ASAN_OPTIONS=detect_leaks=0 $(TEST_DRM2KGSL))
 	$(if $(TEST_GPU_LEAKS),ASAN_OPTIONS=detect_leaks=1 $(TEST_GPU_LEAKS))
 	ASAN_OPTIONS=detect_leaks=1 $(H)/test_blobcache

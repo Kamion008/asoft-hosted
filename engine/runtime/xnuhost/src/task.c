@@ -13,6 +13,7 @@
 #define _GNU_SOURCE
 #include "xnuhost.h"
 #include "../stub/stub_abi.h"
+#include "lifeline.h"
 #include <errno.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -235,6 +236,7 @@ static __attribute__((noreturn)) void factory_main(int sock)
   // exits of tasks out. When xnuhost goes away the socket closes and the factory and its tasks die.
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   prctl(PR_SET_NAME, "xnuhost-tasks");
+  xh_life_close_in_child();         // the app's life line is the engine's alone
   T.sock = sock;
   // A task's exit wakes the loop at once (SIGCHLD through a signalfd). With the 100 ms step alone, the vCPU that
   // destroys a task (xh_task_destroy, interrupts masked) waited up to 100 ms for the report: every timer due on it

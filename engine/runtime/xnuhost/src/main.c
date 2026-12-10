@@ -22,6 +22,7 @@
 #include "bridges/camera.h"
 #include "bridges/port.h"
 #include "imageset.h"
+#include "lifeline.h"
 #include "xnuloader/boot.h"
 #include "xnuloader/machine.h"
 #include "xnuloader/macho.h"
@@ -51,6 +52,12 @@ void xh_stop(uint32_t reason, uint32_t code, const char *why)
   }
   pthread_mutex_unlock(&stop_lock);
 }
+
+// The life line's two calls (lifeline.c): the clean stop is the one a SIGTERM makes (the main loop sees it and runs the
+// ordinary shutdown: devices closed, sync(), tasks shut down), and the hard end if that has not ended the process in 20 s
+// (the factory and the tasks die with it: PR_SET_PDEATHSIG, the factory's socket).
+static void life_stop(void) { xh_stop(XH_HALT_OFF, 0, "the app's process is gone (life line)"); }
+static void life_hard_exit(void) { _exit(EXIT_GUEST_OFF); }
 
 static void session_file(const char *name, const char *content)
 {
@@ -900,10 +907,7 @@ static void guest_restart(void)
   snprintf(text, sizeof text, "%d", n + 1);
   setenv("XNUHOST_RESTARTS", text, 1);
   LOGI("the guest asked for a restart: starting again (%d)", n + 1);
-#ifdef SYS_close_range
-  if (syscall(SYS_close_range, 3u, ~0u, 0u))
-#endif
-    for (int fd = 3; fd < 4096; fd++) close(fd);
+  xh_life_close_for_exec();         // all of them but the life line (ASOFT_LIFE_FD, read again by the new image)
   // XNUHOST_RUNNER: the emulator xnuhost itself runs under ("qemu-aarch64 -cpu cortex-a710"), which a PC with
   // no binfmt entry needs in front of the program; unset on the phone.
   const char *runner = getenv("XNUHOST_RUNNER");
@@ -989,21 +993,14 @@ int main(int argc, char **argv)
   // a test app's return from Recents started one beside the first; the next start found "Container corruption").
   // The lock lasts as long as this process (and its forks, which keep the descriptor) lives.
   if (*config.data && !config.selftest) {
-    char lock[600];
-    snprintf(lock, sizeof lock, "%s/xnuhost.lock", config.data);
-    int lfd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (lfd < 0) { LOGE("data: %s: %s", lock, strerror(errno)); return EXIT_SETUP; }
-    if (flock(lfd, LOCK_EX | LOCK_NB)) {
-      char other[32] = "";
-      ssize_t n = pread(lfd, other, sizeof other - 1, 0);
-      other[n > 0 ? strcspn(other, "\n") : 0] = 0;
-      LOGE("data: %s is in use by another xnuhost (pid %s): not started", config.data, *other ? other : "?");
-      return EXIT_SETUP;
-    }
-    char pid[32];
-    int len = snprintf(pid, sizeof pid, "%d\n", getpid());
-    if (ftruncate(lfd, 0) == 0) (void)!pwrite(lfd, pid, (size_t)len, 0);
+    // An earlier tree that is going away (the app's process died: its life line ended it) frees the lock within seconds:
+    // wait up to 15 s before giving up.
+    int lfd;
+    if (xh_data_lock(config.data, 15000, 200, &lfd)) return EXIT_SETUP;
   }
+  // The life line: the app's process holds the other end of ASOFT_LIFE_FD. Set up here, before the task factory forks
+  // (which closes its copy); the watcher thread starts with the other threads, below.
+  if (!config.selftest) xh_life_init(getenv("ASOFT_LIFE_FD"));
   host_facts();
   if (!config.selftest) ram_choice_log();
   if (config.selftest) {
@@ -1039,6 +1036,7 @@ int main(int argc, char **argv)
   signal(SIGPIPE, SIG_IGN);
 
   xh_threads_init(config.session, config.vcpu_nice, config.vcpu_uclamp, config.ncpu);
+  if (xh_life_fd() >= 0) xh_life_start(xh_life_fd(), life_stop, life_hard_exit, 20000);
   if (*config.session) {
     char pid[32];
     snprintf(pid, sizeof pid, "%d\n", getpid());
