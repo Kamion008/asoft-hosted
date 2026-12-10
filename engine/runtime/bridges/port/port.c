@@ -25,7 +25,7 @@ static store *the;
 static const char *const known[] = {
   "port.format", "port.id", "port.device", "port.soc",
   "panel.width", "panel.height", "panel.hz", "panel.scale",
-  "thermal.zone_cpu", "thermal.zone_gpu", "thermal.zone_ddr", "thermal.zone_xo", "thermal.case_board", "thermal.case_charger",
+  "thermal.zone_cpu", "thermal.zone_gpu", "thermal.zone_ddr", "thermal.zone_xo", "thermal.zone_skin", "thermal.case_board", "thermal.case_charger",
   "thermal.skin", "thermal.skin_hyst", "thermal.skin_on_power", "thermal.soc", "thermal.soc_hyst", "thermal.battery",
   "thermal.battery_hyst", "thermal.skin_step_from", "thermal.step_util", "thermal.heat", "thermal.heat_hyst",
   "battery.cycle_node", "battery.charge_limit", "brightness.halve_at", "sensors.als_name", "sensors.als_scale",
@@ -116,9 +116,10 @@ static store *parse(const char *text, size_t length, char *why, size_t size)
     s->n++;
     pos += n + 1;
   }
-  // The one setting every consumer must agree on: a file of another version is not read half.
+  // The one setting every consumer must agree on: a file of another version is not read half. Format 2 is format 1 plus
+  // thermal.zone_skin; a reader that knows only format 1 refuses a file that says 2.
   for (unsigned i = 0; i < s->n; i++)
-    if (!strcmp(s->e[i].key, "port.format") && strcmp(s->e[i].value, "1")) { fail(why, size, 0, "port.format is not 1: another version of the file"); goto bad; }
+    if (!strcmp(s->e[i].key, "port.format") && strcmp(s->e[i].value, "1") && strcmp(s->e[i].value, "2")) { fail(why, size, 0, "port.format is not 1 or 2: another version of the file"); goto bad; }
   return s;
 bad:
   store_free(s);

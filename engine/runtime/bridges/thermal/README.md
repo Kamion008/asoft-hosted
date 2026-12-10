@@ -34,6 +34,7 @@ are 50-60 C above it. This bridge does, inside xnuhost only.
 | ap (board) | `/sys/class/sec/sec-ap-thermistor/temperature` | tenths; Samsung's board thermistor by the SoC |
 | battery | `/sys/class/power_supply/battery/temp` | tenths |
 | lrp (case) | `/sys/class/power_supply/battery/lrp` | tenths. Samsung's charger limits current by it from 37-39 C with the screen on and acts again at 46 C (the phone's device tree: `battery,temp_table_LRP_NORMAL` 390/380/380/370, `battery,mix_v2_lrp_cond` 460). Taken as the case temperature [inference]; `ap` when there is no `lrp` |
+| skin_zone | the hottest of the thermal zones the port's `thermal.zone_skin` names (none unless a port says so) | millidegrees, as the other zones (an off or broken zone is skipped). For phones whose case sensor is a kernel thermal zone, not a node of the maker's. The case temperature only when neither `lrp` nor `ap` can be read: the order is `lrp`, `ap`, `skin_zone`. A zone may be in a group and a case sensor at once |
 
 Read every 5 s from xnuhost's start (about 40 files), whether or not iOS listens.
 
@@ -220,7 +221,8 @@ reset stops the reports; the reads go on.
 `make -C runtime/bridges/thermal test` (Linux; on a Mac in the container: `runtime/host-tests.sh`, part `bridges`): the
 limits parser, each rule and its hysteresis, the steps' CPUs and pins on the S24 Ultra's and S25 Ultra's topologies and on a
 one-kind host, the steps' ceilings (S25 limits), the
-sysfs reader on a fake tree (an off zone, no `lrp`, each battery status), the case rule on power, the worker's two
+sysfs reader on a fake tree (an off zone, no `lrp`, each battery status), the case sensor as a thermal zone (`thermal.zone_skin`:
+one zone, several, a node that wins over the zones, no zone, a bad reading), the case rule on power, the worker's two
 listeners, the host limits' curve (each stair, heating at once, cooling behind, a missing reading, no table), its
 environment parser, the override file through the worker, the listener on a clock change at the same cap, and `hostcap.c`
 on a fake sysfs (the S25's frequency tables, no rewrite when unchanged, charging never above the open value, close,

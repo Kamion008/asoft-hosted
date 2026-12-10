@@ -56,7 +56,7 @@ static int report(void)
   printf("zones: %u of interest\n", s.nzone);
   for (unsigned i = 0; i < s.nzone; i++) {
     long long v = read_ll("%s%s", s.zone[i].path + strlen(root()), -999999);
-    printf("  %-14s %-4s %lld\n", s.zone[i].type, (const char *[]){ "cpu", "gpu", "ddr", "xo" }[s.zone[i].group], v);
+    printf("  %-14s %-4s %lld%s\n", s.zone[i].type, (const char *[]){ "cpu", "gpu", "ddr", "xo", "-" }[s.zone[i].group], v, s.zone[i].skin ? " (case sensor)" : "");
   }
   br_thermal_raw raw;
   br_thermal_read(&s, &raw);
@@ -69,7 +69,7 @@ static int report(void)
   int32_t vals[9] = { raw.cpu, raw.gpu, raw.ddr, raw.soc, raw.xo, raw.ap, raw.battery, raw.lrp, raw.skin };
   for (unsigned i = 0; i < 9; i++) deci(t[i], sizeof t[i], vals[i]);
   printf("reading (C): cpu %s gpu %s ddr %s soc %s (%s) xo %s ap %s battery %s lrp %s; case = %s (%s)\n", t[0], t[1], t[2], t[3],
-         raw.soc_zone[0] ? raw.soc_zone : "-", t[4], t[5], t[6], t[7], t[8], raw.lrp != BR_THERMAL_UNKNOWN ? "lrp" : "ap");
+         raw.soc_zone[0] ? raw.soc_zone : "-", t[4], t[5], t[6], t[7], t[8], raw.lrp != BR_THERMAL_UNKNOWN ? "lrp" : raw.ap == BR_THERMAL_UNKNOWN && raw.skin_zone != BR_THERMAL_UNKNOWN ? "skin zone" : "ap");
   printf("level: %s (%u); case rule %u, SoC rule %u, battery rule %u; xnuhost step %u\n", br_thermal_level_name(st.level), st.level, st.skin_level,
          st.soc_level, st.battery_level, st.cap);
   if (!l.nheat) printf("host limits: none (no table for this phone)\n");

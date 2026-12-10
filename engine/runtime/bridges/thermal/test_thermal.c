@@ -1237,6 +1237,145 @@ static void test_touchboost(void)
   br_log_sink = quiet;
 }
 
+// The case sensor as a kernel thermal zone (thermal.zone_skin), for the phones that have no case node: the zones' type names,
+// thousandths of a degree turned into tenths, a node that can be read wins, the hottest of several zones, a bad reading.
+static char sk[300];
+#define NO_NODES "thermal.case_charger=\nthermal.case_board=\n"            // a phone with neither case node
+static void put_sk(const char *rel, const char *text)
+{
+  char full[400];
+  snprintf(full, sizeof full, "/%s%s", strrchr(sk, '/') + 1, rel);
+  put(full, text);
+}
+static void zone_sk(unsigned n, const char *type, long milli)
+{
+  char rel[128], text[32];
+  snprintf(rel, sizeof rel, "/sys/class/thermal/thermal_zone%u/type", n);
+  snprintf(text, sizeof text, "%s\n", type);
+  put_sk(rel, text);
+  snprintf(rel, sizeof rel, "/sys/class/thermal/thermal_zone%u/temp", n);
+  snprintf(text, sizeof text, "%ld\n", milli);
+  put_sk(rel, text);
+}
+
+static void test_skin_zones(void)
+{
+  snprintf(sk, sizeof sk, "%s/sk", base);
+  zone_sk(0, "cpu-0-0-0", 50000);
+  zone_sk(1, "quiet_therm", 33400);
+  zone_sk(2, "skin-1", 36250);
+  zone_sk(3, "skin-2", 35900);
+  zone_sk(4, "pa_therm0", 41000);              // not named by any list below
+  zone_sk(5, "hot_therm", 999999);             // a sensor that reads nonsense
+  zone_sk(6, "off_therm", -273000);            // a sensor that is off
+  put_sk("/sys/class/power_supply/battery/temp", "311\n");
+  br_thermal_sensors s;
+  br_thermal_raw r;
+  br_port_clear();
+  // no port, or a port that does not name the key: no zone is the case sensor, as before (the cpu zone is the only one found)
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 1 && !s.zone[0].skin);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == BR_THERMAL_UNKNOWN && r.skin == BR_THERMAL_UNKNOWN && r.cpu == 500);
+  port_text("thermal.zone_cpu=cpu-\n");
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 1);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == BR_THERMAL_UNKNOWN && r.skin == BR_THERMAL_UNKNOWN);
+  port_text("thermal.zone_skin=\n");                                       // empty: the phone says it has none
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 1);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == BR_THERMAL_UNKNOWN && r.skin == BR_THERMAL_UNKNOWN);
+
+  // one zone, by its whole type: 33.4 C, thousandths turned into tenths; it is the case when no node can be read
+  port_text("thermal.zone_skin=quiet_therm\n");
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 2);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == 334 && r.skin == 334 && r.ap == BR_THERMAL_UNKNOWN && r.lrp == BR_THERMAL_UNKNOWN);
+  CHECK(r.cpu == 500 && r.soc == 500);                                     // the cpu group is not touched
+  // the case rule follows it: 43.5 C is moderate on the default steps
+  zone_sk(1, "quiet_therm", 43550);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin == 435);
+  br_thermal_limits l;
+  br_thermal_limits_default(&l);
+  br_thermal_state st;
+  br_thermal_decide(&l, &r, NULL, &st);
+  CHECK(st.skin_level == BR_THERMAL_MODERATE && (st.reason & BR_THERMAL_BY_SKIN));
+  zone_sk(1, "quiet_therm", 33400);
+
+  // several zones, a prefix and a whole type: the hottest counts (skin-1, 36.25 C; pa_therm0 is not named)
+  port_text("thermal.zone_skin=quiet_therm,skin-\n");
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 4);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == 362 && r.skin == 362);
+  port_text("thermal.zone_skin=skin-1,skin-2,quiet_therm,pa_therm0\n");
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 5);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == 410 && r.skin == 410);
+
+  // a node that can be read wins over the zones: the charger's, then the board's
+  put_sk("/sys/class/sec/sec-ap-thermistor/temperature", "355\n");
+  port_text("thermal.zone_skin=quiet_therm,skin-\n");
+  CHECK(br_thermal_find(sk, &s) == 0);
+  br_thermal_read(&s, &r);
+  CHECK(r.ap == 355 && r.skin == 355 && r.skin_zone == 362);               // the board's node beats the zones' 36.2 C
+  put_sk("/sys/class/power_supply/battery/lrp", "401\n");
+  br_thermal_read(&s, &r);
+  CHECK(r.lrp == 401 && r.skin == 401 && r.skin_zone == 362);              // and the charger's beats the board's
+  put_sk("/sys/class/power_supply/battery/lrp", "-2730\n");                // a node that is off cannot be read: the next one counts
+  br_thermal_read(&s, &r);
+  CHECK(r.lrp == BR_THERMAL_UNKNOWN && r.skin == 355);
+  port_text("thermal.zone_skin=quiet_therm,skin-\nthermal.case_board=\n");   // no board node either: the zones are all that is left
+  CHECK(br_thermal_find(sk, &s) == 0 && s.board[0] == 0);
+  br_thermal_read(&s, &r);
+  CHECK(r.ap == BR_THERMAL_UNKNOWN && r.lrp == BR_THERMAL_UNKNOWN && r.skin == 362);
+  put_sk("/sys/class/power_supply/battery/lrp", "401\n");
+  br_thermal_read(&s, &r);
+  CHECK(r.skin == 401);
+  port_text("thermal.zone_skin=quiet_therm,skin-\nthermal.case_charger=\nthermal.case_board=\n");   // a phone with no case node at all
+  CHECK(br_thermal_find(sk, &s) == 0 && s.board[0] == 0 && s.charger[0] == 0);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin == 362);
+
+  // from here on the case nodes are left out (NO_NODES), so only the zones can speak
+  // a bad reading: a sensor that reads nonsense or is off is skipped like any other zone, the others still count
+  port_text("thermal.zone_skin=hot_therm\n" NO_NODES);
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 2);                     // found, but nothing to read
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == BR_THERMAL_UNKNOWN && r.skin == BR_THERMAL_UNKNOWN && r.battery == 311);
+  port_text("thermal.zone_skin=off_therm\n" NO_NODES);
+  CHECK(br_thermal_find(sk, &s) == 0);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == BR_THERMAL_UNKNOWN && r.skin == BR_THERMAL_UNKNOWN);
+  port_text("thermal.zone_skin=hot_therm,off_therm,quiet_therm\n" NO_NODES);
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 4);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == 334 && r.skin == 334);
+  zone_sk(1, "quiet_therm", 0);                                            // 0.0 C is a reading, not a missing one
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == 0 && r.skin == 0);
+  zone_sk(1, "quiet_therm", 33400);
+  // a name of the wrong shape is refused as the other zone lists are: no zone is taken, and it is said once
+  port_text("thermal.zone_skin=Skin-\n" NO_NODES);
+  br_log_sink = said_sink;
+  said = 0;
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 1);
+  br_thermal_read(&s, &r);
+  CHECK(r.skin_zone == BR_THERMAL_UNKNOWN && said >= 1);
+  br_log_sink = quiet;
+  // a zone may be a case sensor and in a group at once: cpu-0-0-0 is both
+  port_text("thermal.zone_skin=cpu-0-0-0\n" NO_NODES);
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 1 && s.zone[0].skin && s.zone[0].group == 0);
+  br_thermal_read(&s, &r);
+  CHECK(r.cpu == 500 && r.skin_zone == 500 && r.skin == 500);
+  // a zone only the case list takes is in no group
+  port_text("thermal.zone_skin=pa_therm0\n" NO_NODES);
+  CHECK(br_thermal_find(sk, &s) == 0 && s.nzone == 2);
+  for (unsigned i = 0; i < s.nzone; i++) CHECK(!strcmp(s.zone[i].type, "pa_therm0") ? (s.zone[i].group == BR_THERMAL_NO_GROUP && s.zone[i].skin) : (s.zone[i].group == 0 && !s.zone[i].skin));
+  br_thermal_read(&s, &r);
+  CHECK(r.skin == 410 && r.soc == 500 && !strcmp(r.soc_zone, "cpu-0-0-0"));
+  br_port_clear();
+}
+
 int main(void)
 {
   br_log_sink = quiet;
@@ -1263,6 +1402,7 @@ int main(void)
   test_port_limits();
   test_port_sensors();
   test_trip_zones();
+  test_skin_zones();
   test_port_hostcap();
   char cmd[300];
   snprintf(cmd, sizeof cmd, "rm -rf %s", base);

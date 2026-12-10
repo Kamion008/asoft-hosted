@@ -6,7 +6,8 @@
 // The file is flat: one `key=value` per line, nothing else (no comment, no blank line, no space, no quote), LF line ends,
 // the last line ends with LF. A key is `table.name`, [a-z][a-z0-9_]* on both sides of one dot. A value is empty or made of
 // [A-Za-z0-9_./:@+,-] only, at most 600 characters; a line is at most 650. A list is its items joined by ','. A key may appear
-// once; at most 120 lines and 8192 bytes. Anything else refuses the whole file.
+// once; at most 120 lines and 8192 bytes. Anything else refuses the whole file. `port.format` is 1 or 2 (format 2 is format 1
+// plus thermal.zone_skin); another number refuses the file, so an older engine never reads half of a newer file.
 //
 // A key that is ABSENT means "the code's own value" (what the engine had before ports existed); a key that is EMPTY means "this
 // phone has no such thing" and the feature is left out. The accessors keep the two apart, and a value of the wrong shape or

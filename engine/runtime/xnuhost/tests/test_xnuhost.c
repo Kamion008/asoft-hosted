@@ -2798,11 +2798,11 @@ static void test_config_port(const char *dir)
   // the golden file gives the numbers the engine had fixed in its code
   br_port_clear();
   const char *via_golden[] = { "--port", golden };
-  CHECK(port_run(&c, image, via_golden, 2, said, sizeof said) == 0 && br_port_loaded() && br_port_count() == 57 && !strstr(said, "not a setting"));
+  CHECK(port_run(&c, image, via_golden, 2, said, sizeof said) == 0 && br_port_loaded() && br_port_count() == 58 && !strstr(said, "not a setting"));
   CHECK(c.port_width == 1440 && c.port_height == 3120 && c.port_hz == 120 && c.port_scale == 3 && c.scale == 3);
   mode = xh_display_mode(&c, NULL);
   CHECK(mode.width == XH_PANEL_WIDTH && mode.height == XH_PANEL_HEIGHT && mode.hz == XH_PANEL_HZ);
-  CHECK(strstr(said, "57 settings for samsung/pa3q"));
+  CHECK(strstr(said, "58 settings for samsung/pa3q"));
   // the overlay mode loads it only when it is given
   const char *app_port[] = { "--port", port };
   put_file(port, "panel.width=1080\n");
@@ -2815,7 +2815,7 @@ static void test_config_port(const char *dir)
   static const struct { const char *text, *want; } bad[] = {
     { "panel.width=1440\nbogus\n", "line 2: not key=value" }, { "panel.width=1440", "line 1: no end of line" }, { "Panel.width=1\n", "line 1: bad key" },
     { "panel.width=1 1\n", "line 1: bad character" }, { "a.b=1\na.b=2\n", "line 2: duplicate key" }, { "panel.width=1\n\n", "line 2: empty line" },
-    { "port.format=2\n", "another version" }, { "", "empty file" },
+    { "port.format=3\n", "another version" }, { "", "empty file" },
   };
   for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
     put_file(port, bad[i].text);

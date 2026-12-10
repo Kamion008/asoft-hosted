@@ -129,9 +129,11 @@ static void test_reader(void)
   }
   // nothing in it, and a file of another version
   CHECK(br_port_load_text("", 0, why, sizeof why) == -1 && strstr(why, "empty file"));
-  refused("port.format=2\n", 0, "another version");
+  refused("port.format=3\n", 0, "another version");
   refused("a.b=1\nport.format=\n", 0, "another version");
+  refused("port.format=0\n", 0, "another version");
   CHECK(load("port.format=1\n", why) == 0);
+  CHECK(load("port.format=2\nthermal.zone_skin=quiet_therm\n", why) == 0);               // format 2 is format 1 plus thermal.zone_skin
 
   // a refused file leaves the port that was there
   CHECK(load("a.b=first\n", why) == 0);
@@ -290,12 +292,13 @@ static void test_shapes(void)
 // ---- the golden file: every key of it, with the range or shape the engine reads it by -----------------
 typedef enum { K_INT, K_INTS, K_TEXT, K_WORDS, K_SCRIPT } kind;
 static const struct { const char *key; kind kind; long lo, hi; unsigned nmin, nmax; br_port_shape shape; const char *value; } keys[] = {
-  { "port.format", K_INT, 1, 1, 0, 0, 0, "1" }, { "port.id", K_SCRIPT, 0, 0, 0, 0, 0, "samsung/pa3q" }, { "port.device", K_SCRIPT, 0, 0, 0, 0, 0, "pa3q" },
+  { "port.format", K_INT, 1, 2, 0, 0, 0, "1" }, { "port.id", K_SCRIPT, 0, 0, 0, 0, 0, "samsung/pa3q" }, { "port.device", K_SCRIPT, 0, 0, 0, 0, 0, "pa3q" },
   { "port.soc", K_SCRIPT, 0, 0, 0, 0, 0, "SM8750" },
   { "panel.width", K_INT, 240, 8000, 0, 0, 0, "1440" }, { "panel.height", K_INT, 240, 8000, 0, 0, 0, "3120" }, { "panel.hz", K_INT, 24, 240, 0, 0, 0, "120" },
   { "panel.scale", K_INT, 1, 5, 0, 0, 0, "3" },
   { "thermal.zone_cpu", K_WORDS, 0, 0, 0, 6, BR_SHAPE_ZONE, "cpu-,cpuss-" }, { "thermal.zone_gpu", K_WORDS, 0, 0, 0, 6, BR_SHAPE_ZONE, "gpuss-" },
   { "thermal.zone_ddr", K_WORDS, 0, 0, 0, 6, BR_SHAPE_ZONE, "ddr" }, { "thermal.zone_xo", K_WORDS, 0, 0, 0, 6, BR_SHAPE_ZONE, "xo-therm" },
+  { "thermal.zone_skin", K_WORDS, 0, 0, 0, 6, BR_SHAPE_ZONE, "" },                  // the S25 has its case nodes: no zone is the case sensor
   { "thermal.case_board", K_TEXT, 0, 0, 0, 0, BR_SHAPE_SYS_NODE, "/sys/class/sec/sec-ap-thermistor/temperature" },
   { "thermal.case_charger", K_TEXT, 0, 0, 0, 0, BR_SHAPE_SYS_NODE, "/sys/class/power_supply/battery/lrp" },
   { "thermal.skin", K_INTS, 300, 650, 5, 5, 0, "430,450,470,500,540" }, { "thermal.skin_hyst", K_INT, 0, 100, 0, 0, 0, "20" }, { "thermal.skin_on_power", K_INT, 0, 60, 0, 0, 0, "20" },
@@ -339,7 +342,7 @@ static void test_golden(void)
   br_port_clear();
   CHECK(br_port_load(path, why, sizeof why) == 0);
   if (!br_port_loaded()) return;
-  CHECK(br_port_count() == sizeof keys / sizeof *keys && br_port_count() == 57 && br_port_unknown_count() == 0);
+  CHECK(br_port_count() == sizeof keys / sizeof *keys && br_port_count() == 58 && br_port_unknown_count() == 0);
   log_reset();
   br_log_sink = on_log;
   for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++) {
@@ -347,17 +350,18 @@ static void test_golden(void)
     long n = 0, list[16];
     unsigned count = 0;
     char words[6][BR_PORT_ITEM];
-    CHECK(br_port_get(key, &v) == BR_PORT_SET && !strcmp(v, keys[i].value));      // the very text the contract has
+    const bool empty = !keys[i].value[0];                                          // a key the S25 leaves empty: "the phone has none"
+    CHECK(br_port_get(key, &v) == (empty ? BR_PORT_EMPTY : BR_PORT_SET) && !strcmp(v, keys[i].value));      // the very text the contract has
     br_port_state st = BR_PORT_BAD;
     switch (keys[i].kind) {
     case K_INT: st = br_port_int(key, keys[i].lo, keys[i].hi, &n); CHECK(n == strtol(keys[i].value, NULL, 10)); break;
     case K_INTS: st = br_port_ints(key, keys[i].lo, keys[i].hi, keys[i].nmin, keys[i].nmax, list, &count); CHECK(count >= keys[i].nmin); break;
     case K_TEXT: st = br_port_text(key, keys[i].shape, &v); CHECK(!strcmp(v, keys[i].value)); break;
-    case K_WORDS: st = br_port_words(key, keys[i].shape, keys[i].nmax, words, &count); CHECK(count >= keys[i].nmin && count >= 1); break;
+    case K_WORDS: st = br_port_words(key, keys[i].shape, keys[i].nmax, words, &count); CHECK(count >= keys[i].nmin && (empty || count >= 1)); break;
     case K_SCRIPT: st = BR_PORT_SET; break;                                        // read by the scripts, or by a site's own parser (thermal.heat)
     }
-    if (st != BR_PORT_SET) fprintf(stderr, "  %s is not taken by its accessor\n", key);
-    CHECK(st == BR_PORT_SET);
+    if (st != (empty ? BR_PORT_EMPTY : BR_PORT_SET)) fprintf(stderr, "  %s is not taken by its accessor\n", key);
+    CHECK(st == (empty ? BR_PORT_EMPTY : BR_PORT_SET) || (keys[i].kind == K_SCRIPT && st == BR_PORT_SET));
   }
   CHECK(log_lines == 0);                                                           // no key of the golden file is "bad" for this engine
   br_log_sink = NULL;
@@ -384,7 +388,7 @@ static void test_report(void)
   CHECK(path && br_port_load(path, why, sizeof why) == 0);
   for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++) (void)br_port_get(keys[i].key, &v);
   br_port_report();
-  CHECK(log_lines >= 3 && strstr(logged, "port: 57 of 57 keys read so far: port.format") && strstr(logged, "modem.bind_wds") && strstr(logged, "port: ..."));
+  CHECK(log_lines >= 3 && strstr(logged, "port: 58 of 58 keys read so far: port.format") && strstr(logged, "modem.bind_wds") && strstr(logged, "port: ..."));
   br_log_sink = NULL;
   br_port_clear();
 }

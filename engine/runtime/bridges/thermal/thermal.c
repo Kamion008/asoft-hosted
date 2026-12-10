@@ -227,10 +227,12 @@ static int32_t read_deci(const char *root, const char *rel)
   return (int32_t)v;
 }
 
-// Which zone types make up each group (0 cpu, 1 gpu, 2 ddr, 3 xo). A name that ends in '-' is a prefix, any other is the
-// whole type. The port's thermal.zone_* keys say them; a key that is absent keeps these, an empty one leaves its group out.
+// Which zone types make up each group (0 cpu, 1 gpu, 2 ddr, 3 xo, 4 the case sensor). A name that ends in '-' is a prefix, any
+// other is the whole type. The port's thermal.zone_* keys say them; a key that is absent keeps these, an empty one leaves its
+// group out. The case sensor's group has no names of the engine's own: only a port says which zones are the case.
 typedef struct { char name[BR_PORT_ITEM]; size_t length; bool prefix; } zone_name;
 typedef struct { zone_name z[6]; unsigned n; } zone_group;
+enum { GROUPS = 5, SKIN_GROUP = 4 };
 
 static void group_add(zone_group *g, const char *name)
 {
@@ -240,13 +242,14 @@ static void group_add(zone_group *g, const char *name)
   z->prefix = z->length && z->name[z->length - 1] == '-';
 }
 
-static void groups_load(zone_group g[4])
+static void groups_load(zone_group g[GROUPS])
 {
-  static const struct { const char *key, *builtin[3]; } rule[4] = {
+  static const struct { const char *key, *builtin[3]; } rule[GROUPS] = {
     { "thermal.zone_cpu", { "cpu-", "cpuss-", NULL } }, { "thermal.zone_gpu", { "gpuss-", NULL } },
     { "thermal.zone_ddr", { "ddr", NULL } }, { "thermal.zone_xo", { "xo-therm", NULL } },
+    { "thermal.zone_skin", { NULL } },
   };
-  for (unsigned k = 0; k < 4; k++) {
+  for (unsigned k = 0; k < GROUPS; k++) {
     char items[6][BR_PORT_ITEM];
     unsigned n = 0;
     memset(&g[k], 0, sizeof g[k]);
@@ -264,13 +267,20 @@ static bool trip_zone(const char *type)
   return !strncmp(type, "cpu-hw-trip", 11);
 }
 
-static int group_of(const zone_group g[4], const char *type)
+static bool in_group(const zone_group *g, const char *type)
 {
-  for (unsigned k = 0; k < 4; k++)
-    for (unsigned i = 0; i < g[k].n; i++) {
-      const zone_name *z = &g[k].z[i];
-      if (z->prefix ? !strncmp(type, z->name, z->length) : !strcmp(type, z->name)) return (int)k;
-    }
+  for (unsigned i = 0; i < g->n; i++) {
+    const zone_name *z = &g->z[i];
+    if (z->prefix ? !strncmp(type, z->name, z->length) : !strcmp(type, z->name)) return true;
+  }
+  return false;
+}
+
+// The first of the four groups (cpu, gpu, ddr, xo) that takes the type; -1 when none does.
+static int group_of(const zone_group g[GROUPS], const char *type)
+{
+  for (unsigned k = 0; k < SKIN_GROUP; k++)
+    if (in_group(&g[k], type)) return (int)k;
   return -1;
 }
 
@@ -281,7 +291,7 @@ int br_thermal_find(const char *root, br_thermal_sensors *s)
   // The two case sensors: the port's nodes, or the engine's own when the port does not say; empty = this phone has none.
   snprintf(s->board, sizeof s->board, "%s", br_port_text_or("thermal.case_board", BR_SHAPE_SYS_NODE, "/sys/class/sec/sec-ap-thermistor/temperature"));
   snprintf(s->charger, sizeof s->charger, "%s", br_port_text_or("thermal.case_charger", BR_SHAPE_SYS_NODE, "/sys/class/power_supply/battery/lrp"));
-  zone_group groups[4];
+  zone_group groups[GROUPS];
   groups_load(groups);
   char dir[200];
   snprintf(dir, sizeof dir, "%s/sys/class/thermal", s->root);
@@ -295,18 +305,21 @@ int br_thermal_find(const char *root, br_thermal_sensors *s)
       if (!read_line(path, type, sizeof type)) continue;
       if (trip_zone(type)) { br_log(1, "thermal: zone %s holds a trip value, not a temperature: left out", type); continue; }
       int g = group_of(groups, type);
-      if (g < 0) continue;
+      bool skin = in_group(&groups[SKIN_GROUP], type);
+      if (g < 0 && !skin) continue;
       br_thermal_zone *z = &s->zone[s->nzone];
       if (snprintf(z->path, sizeof z->path, "%.110s/%.40s/temp", dir, e->d_name) >= (int)sizeof z->path) continue;
       snprintf(z->type, sizeof z->type, "%.*s", (int)sizeof z->type - 1, type);
-      z->group = (uint8_t)g;
+      z->group = g < 0 ? (uint8_t)BR_THERMAL_NO_GROUP : (uint8_t)g;
+      z->skin = skin;
       s->nzone++;
     }
     closedir(d);
   }
   br_thermal_raw raw;
   br_thermal_read(s, &raw);
-  bool any = raw.soc != BR_THERMAL_UNKNOWN || raw.ap != BR_THERMAL_UNKNOWN || raw.battery != BR_THERMAL_UNKNOWN || raw.lrp != BR_THERMAL_UNKNOWN;
+  bool any = raw.soc != BR_THERMAL_UNKNOWN || raw.ap != BR_THERMAL_UNKNOWN || raw.battery != BR_THERMAL_UNKNOWN || raw.lrp != BR_THERMAL_UNKNOWN ||
+             raw.skin_zone != BR_THERMAL_UNKNOWN;
   return any ? 0 : -1;
 }
 
@@ -314,13 +327,15 @@ void br_thermal_read(const br_thermal_sensors *s, br_thermal_raw *raw)
 {
   int32_t best[4] = { BR_THERMAL_UNKNOWN, BR_THERMAL_UNKNOWN, BR_THERMAL_UNKNOWN, BR_THERMAL_UNKNOWN };
   const char *name[4] = { "", "", "", "" };
+  int32_t skin_zone = BR_THERMAL_UNKNOWN;
   for (unsigned i = 0; i < s->nzone; i++) {
     long long v;
     // millidegrees; a zone that is off reads -273000, a broken one huge numbers
     if (!read_int(s->zone[i].path, &v) || v < -40000 || v > 200000) continue;
     int32_t deci = (int32_t)(v / 100);
     unsigned g = s->zone[i].group;
-    if (best[g] == BR_THERMAL_UNKNOWN || deci > best[g]) { best[g] = deci; name[g] = s->zone[i].type; }
+    if (g < BR_THERMAL_NO_GROUP && (best[g] == BR_THERMAL_UNKNOWN || deci > best[g])) { best[g] = deci; name[g] = s->zone[i].type; }
+    if (s->zone[i].skin && (skin_zone == BR_THERMAL_UNKNOWN || deci > skin_zone)) skin_zone = deci;
   }
   memset(raw, 0, sizeof *raw);
   raw->cpu = best[0]; raw->gpu = best[1]; raw->ddr = best[2]; raw->xo = best[3];
@@ -333,7 +348,9 @@ void br_thermal_read(const br_thermal_sensors *s, br_thermal_raw *raw)
   raw->ap = s->board[0] ? read_deci(s->root, s->board) : BR_THERMAL_UNKNOWN;
   raw->battery = read_deci(s->root, "/sys/class/power_supply/battery/temp");
   raw->lrp = s->charger[0] ? read_deci(s->root, s->charger) : BR_THERMAL_UNKNOWN;
-  raw->skin = raw->lrp != BR_THERMAL_UNKNOWN ? raw->lrp : raw->ap;
+  raw->skin_zone = skin_zone;
+  // the case: the charger's sensor, else the board thermistor, else the hottest case-sensor zone
+  raw->skin = raw->lrp != BR_THERMAL_UNKNOWN ? raw->lrp : raw->ap != BR_THERMAL_UNKNOWN ? raw->ap : raw->skin_zone;
   // On power: a cable or a pad, whether the cell takes current now or not (Full; Not charging when the charger holds back).
   char path[256], status[24];
   snprintf(path, sizeof path, "%s/sys/class/power_supply/battery/status", s->root);
@@ -680,7 +697,7 @@ br_thermal *br_thermal_open(const br_thermal_options *options)
   if (t->cap_dwell_ms && !t->cap_off) snprintf(dwell_note, sizeof dwell_note, "; the step's dwell %u ms (thermal-cap-dwell-ms)", (unsigned)t->cap_dwell_ms);
   const char *cap_note = dwell_note;
   br_log(1, "thermal: on: %u zones; case %s (%s), SoC %s (%s), battery %s%s; %s; read every %u ms%s", t->sensors.nzone, skin,
-         raw.lrp != BR_THERMAL_UNKNOWN ? "lrp" : "ap thermistor", soc, raw.soc_zone[0] ? raw.soc_zone : "-", battery,
+         raw.lrp != BR_THERMAL_UNKNOWN ? "lrp" : raw.ap == BR_THERMAL_UNKNOWN && raw.skin_zone != BR_THERMAL_UNKNOWN ? "skin zone" : "ap thermistor", soc, raw.soc_zone[0] ? raw.soc_zone : "-", battery,
          raw.on_power == 1 ? ", on power" : raw.on_power == 0 ? ", on the battery" : "",
          br_thermal_level_name(t->now.level), t->poll_ms, t->cap_off ? "; ONEIOS_THERMAL_CAP=0: xnuhost does not hold itself back" : cap_note);
   return t;

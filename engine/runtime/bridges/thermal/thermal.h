@@ -34,7 +34,8 @@ typedef struct {
   int32_t ap;                             // sec-ap-thermistor: Samsung's board thermistor by the SoC
   int32_t battery;                        // power_supply/battery/temp
   int32_t lrp;                            // power_supply/battery/lrp: Samsung's case sensor, by which its charger limits current
-  int32_t skin;                           // the case: lrp, or ap when there is no lrp
+  int32_t skin_zone;                      // the hottest of the zones the port's thermal.zone_skin names (a kernel thermal zone that is the case sensor)
+  int32_t skin;                           // the case: lrp, else ap, else skin_zone (a node that can be read wins over the zones)
   int8_t  on_power;                       // power_supply/battery/status: 1 Charging, Full or Not charging, 0 Discharging, -1 unknown
 } br_thermal_raw;
 
@@ -97,10 +98,13 @@ bool br_thermal_changed(const br_thermal_state *sent, const br_thermal_state *no
 unsigned br_thermal_dwell_cap(uint32_t dwell_ms, unsigned applied, uint64_t ms_applied, unsigned wanted);
 
 // ---- sysfs --------------------------------------------------------------------------------------
+#define BR_THERMAL_NO_GROUP 4u
+
 typedef struct {
   char path[160];
   char type[24];
-  uint8_t group;                          // 0 cpu, 1 gpu, 2 ddr, 3 xo
+  uint8_t group;                          // 0 cpu, 1 gpu, 2 ddr, 3 xo, BR_THERMAL_NO_GROUP (a zone only the case sensor list takes)
+  bool    skin;                           // the zone is one of thermal.zone_skin (it may also be in a group)
 } br_thermal_zone;
 
 typedef struct {
@@ -112,7 +116,8 @@ typedef struct {
 } br_thermal_sensors;
 
 // Finds the zones of interest under root/sys/class/thermal: by default cpu-*, cpuss-*, gpuss-*, ddr and xo-therm, else the
-// port's thermal.zone_* names. 0, or -1 when no sensor of any kind can be read (no zone, no thermistor, no battery temperature).
+// port's thermal.zone_* names. The case sensor's zones (thermal.zone_skin; none by default) are found the same way and
+// only count when no case node (thermal.case_charger, thermal.case_board) can be read. 0, or -1 when no sensor of any kind can be read (no zone, no thermistor, no battery temperature).
 int br_thermal_find(const char *root, br_thermal_sensors *s);
 void br_thermal_read(const br_thermal_sensors *s, br_thermal_raw *raw);
 
