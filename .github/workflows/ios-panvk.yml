@@ -73,6 +73,7 @@ jobs:
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-no-libdrm-perf.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-kbase-darwin.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-darwin-image-modifier.patch"
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-kbase-gs-bo-pool.patch"
       - name: Write the iOS cross file
         run: |
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
