@@ -1,0 +1,16 @@
+Subject: kbase: use a Darwin-safe format for the 64-bit BO size
+
+uint64_t is unsigned long on Linux but unsigned long long on Darwin, so %lu
+is a -Wformat error under the iOS SDK.
+
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -2175,7 +2175,7 @@
+       kbase_bo->nc_listed = true;
+       simple_mtx_unlock(&kbase_dev->nc_lock);
+    }
+-   mesa_log(MESA_LOG_DEBUG, MESA_LOG_TAG, "kbase_kmod_bo_alloc_dmabuf: succeeded for %d, bo_size=%lu, handle=%u", kbase_bo->dmabuf_fd, bo_size, handle);
++   mesa_log(MESA_LOG_DEBUG, MESA_LOG_TAG, "kbase_kmod_bo_alloc_dmabuf: succeeded for %d, bo_size=%llu, handle=%u", kbase_bo->dmabuf_fd, (unsigned long long)bo_size, handle);
+    mesa_log(MESA_LOG_DEBUG, MESA_LOG_TAG, "kbase: import flags=0x%llx -> va=0x%llx pages=%llu outflags=0x%llx",
+              (unsigned long long)import_flags,
+              (unsigned long long)req.out.gpu_va,

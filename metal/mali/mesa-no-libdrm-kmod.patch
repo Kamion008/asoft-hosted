@@ -39,20 +39,11 @@ is set.
  }
  
  void
-@@ -194,7 +204,6 @@
- pan_kmod_bo_import(struct pan_kmod_dev *dev, int fd)
- {
-    struct pan_kmod_bo *bo = NULL;
--   struct pan_kmod_bo **slot;
- 
-    simple_mtx_lock(&dev->handle_to_bo.lock);
- 
-@@ -221,6 +230,8 @@
+@@ -221,6 +231,7 @@
        goto out_unlock;
     }
  
 +#if defined(HAVE_LIBDRM)
-+   struct pan_kmod_bo **slot;
     uint32_t handle;
     int ret = drmPrimeFDToHandle(dev->fd, fd, &handle);
     if (ret)
