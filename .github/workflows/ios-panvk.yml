@@ -127,7 +127,8 @@ jobs:
             -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=panfrost \
             -Dpanfrost-kmds=kbase -Dglx=disabled -Degl=disabled \
             -Dllvm=enabled -Dtools= -Dvideo-codecs= -Dvalgrind=disabled \
-            -Dbuild-tests=false -Dmesa-clc=system -Dprecomp-compiler=system -Dzstd=disabled
+            -Dbuild-tests=false -Dmesa-clc=system -Dprecomp-compiler=system -Dzstd=disabled \
+            -Dspirv-tools=disabled
       - name: Build
         run: meson compile -C build-ios
       - name: Keep the Mach-O library
