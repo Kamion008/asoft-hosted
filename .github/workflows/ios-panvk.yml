@@ -26,9 +26,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build tools
         run: |
-          brew install meson ninja llvm spirv-tools spirv-llvm-translator pkg-config
+          brew install meson ninja llvm spirv-llvm-translator pkg-config cmake
           python3 -m pip install --break-system-packages mako pyyaml packaging
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+      - name: Build SPIRV-Tools
+        run: |
+          git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Tools.git
+          cd SPIRV-Tools
+          python3 utils/git-sync-deps
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DSPIRV_SKIP_TESTS=ON             -DSPIRV_SKIP_EXECUTABLES=ON -DCMAKE_INSTALL_PREFIX="$PWD/install"
+          cmake --build build -j4
+          cmake --install build
       - name: Fetch the pinned Mesa
         run: |
           curl -L --fail --retry 5 \
@@ -83,7 +91,7 @@ jobs:
           cat ios.cross
       - name: Configure
         env:
-          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig:/usr/local/lib/pkgconfig
+          PKG_CONFIG_PATH: ${{ github.workspace }}/SPIRV-Tools/install/lib/pkgconfig:/opt/homebrew/lib/pkgconfig:/usr/local/lib/pkgconfig
         run: |
           meson setup build-ios mesa --cross-file ios.cross \
             -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=panfrost \
