@@ -171,7 +171,7 @@ $(A)/xnuhost: $(SRC:%=$(A)/%.o) $(A)/kctx.o $(A)/arch.o $(patsubst ../loader/src
 # ---- host unit tests ----
 $(H)/test_xnuhost: tests/test_xnuhost.c $(PORTABLE:%=src/%.c) $(PORT_SRC) $(HDR)
 	@mkdir -p $(H)
-	$(CC) -std=gnu11 -O1 -g $(WARN) $(INC) -DXH_HOST_TEST -fsanitize=address,undefined tests/test_xnuhost.c $(PORTABLE:%=src/%.c) ../loader/src/adt.c ../loader/src/boot.c $(PORT_SRC) -lpthread -o $@
+	$(CC) -std=gnu11 -O1 -g $(WARN) $(INC) -I../../../metal/mali -DXH_HOST_TEST -fsanitize=address,undefined tests/test_xnuhost.c ../../../metal/mali/mali_hostcall.c $(PORTABLE:%=src/%.c) ../loader/src/adt.c ../loader/src/boot.c $(PORT_SRC) -lpthread -o $@
 # The real display.c (tests of test_xnuhost replace it) against a stand-in helper on the real socket.
 $(H)/test_display_mode: tests/test_display_mode.c src/display.c src/config.c src/log.c src/threads.c $(PORT_SRC) $(HDR)
 	@mkdir -p $(H)

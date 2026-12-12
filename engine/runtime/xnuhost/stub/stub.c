@@ -13,6 +13,16 @@
 // Every symbol is local to the blob: no GOT, so no absolute address that would need relocating.
 #pragma GCC visibility push(hidden)
 
+#define NR_fcntl 25
+#define NR_ioctl 29
+#define NR_openat 56
+#define NR_close 57
+#define NR_lseek 62
+#define NR_read 63
+#define NR_write 64
+#define NR_pread64 67
+#define NR_ppoll 73
+#define NR_fstat 80
 #define NR_futex 98
 #define NR_exit 93
 #define NR_exit_group 94
@@ -28,6 +38,7 @@
 #define NR_clone 220
 #define NR_mmap 222
 #define NR_mprotect 226
+#define NR_madvise 233
 #define NR_seccomp 277
 
 #define FUTEX_WAIT 0
@@ -69,6 +80,35 @@ static inline __attribute__((always_inline)) long sys6(long nr, long a, long b, 
 }
 #define sys(nr, ...) sys6_(nr, ##__VA_ARGS__, 0, 0, 0, 0, 0, 0)
 #define sys6_(nr, a, b, c, d, e, f, ...) sys6(nr, (long)(a), (long)(b), (long)(c), (long)(d), (long)(e), (long)(f))
+
+#define AT_FDCWD (-100)
+
+// The GPU host-call gate (stub_abi.h, XS_GPU_*). A Metal/PanVK client in this task calls the function
+// through config->gpu_call; the Linux system call then runs on the client's own thread, inside this
+// stub text, where the seccomp filter allows it. There is no order and no copy: fds, ioctl arguments
+// and mmap()ed BOs are the task's. The guest kernel never sees these calls.
+//
+// The section is placed at XS_GPU_OFF by stub.ld. It must stay freestanding and must not read data
+// from .rodata: iOS code may call only this range, and the filter grants exactly the calls below.
+__attribute__((section(".text.gpu"), noinline, used))
+long xs_gpu_call(long op, long a, long b, long c, long d, long e, long f)
+{
+  if (op == XS_GPU_OPEN) return sys(NR_openat, AT_FDCWD, a, b, c);
+  if (op == XS_GPU_IOCTL) return sys(NR_ioctl, a, b, c);
+  if (op == XS_GPU_MMAP) return sys6(NR_mmap, a, b, c, d, e, f);
+  if (op == XS_GPU_MUNMAP) return sys(NR_munmap, a, b);
+  if (op == XS_GPU_CLOSE) return sys(NR_close, a);
+  if (op == XS_GPU_PPOLL) return sys6(NR_ppoll, a, b, c, d, e, 0);
+  if (op == XS_GPU_READ) return sys(NR_read, a, b, c);
+  if (op == XS_GPU_WRITE) return sys(NR_write, a, b, c);
+  if (op == XS_GPU_FCNTL) return sys(NR_fcntl, a, b, c);
+  if (op == XS_GPU_LSEEK) return sys(NR_lseek, a, b, c);
+  if (op == XS_GPU_FSTAT) return sys(NR_fstat, a, b);
+  if (op == XS_GPU_MADVISE) return sys(NR_madvise, a, b, c);
+  if (op == XS_GPU_MPROTECT) return sys(NR_mprotect, a, b, c);
+  if (op == XS_GPU_PREAD) return sys(NR_pread64, a, b, c, d);
+  return -38;                                  // ENOSYS
+}
 
 static void wait_for(uint32_t *word)
 {

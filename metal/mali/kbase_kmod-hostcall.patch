@@ -1,0 +1,25 @@
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -89,6 +89,10 @@
+ #include "pan_props.h"
+ #include "pan_trace.h"
+ 
++/* OneiOS: route the kbase node and its BO calls through xs_gpu_call. */
++#include "mali_hostcall.h"
++#include "mali_hostcall_override.h"
++
+ /* Forward declaration — the full definition is at the end of this file. */
+ const struct pan_kmod_ops kbase_kmod_ops;
+ 
+@@ -1523,6 +1527,11 @@
+                       UNUSED const struct pan_kmod_driver *drv_info,
+                       const struct pan_kmod_allocator *allocator)
+ {
++   if (getenv("ONEIOS_GPU_GATE") && mali_hostcall_init() < 0) {
++      mesa_loge("kbase: the guest GPU gate is unavailable");
++      return NULL;
++   }
++
+    /* Version handshake.  This must be the very first ioctl on the fd; all
+     * other ioctls return -EPERM until it succeeds.  The CSF flavour
+     * (arch >= 10: G610/G710/...) uses ioctl nr 52, the JM flavour

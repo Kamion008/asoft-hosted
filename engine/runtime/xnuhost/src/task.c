@@ -17,6 +17,7 @@
 #include <dirent.h>
 #include <stdio.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 // ---- the seccomp filter (portable: unit-tested on the build host) -------------------------------
@@ -38,10 +39,18 @@ unsigned xh_task_filter(struct xs_filter_insn *f, uint64_t text_lo, uint64_t tex
   static const uint32_t allowed[] = { 98 /* futex */, 93 /* exit */, 94 /* exit_group */, 132 /* sigaltstack */,
                                       139 /* rt_sigreturn */, 167 /* prctl */, 172 /* getpid */, 178 /* gettid */,
                                       215 /* munmap */, 220 /* clone */, 226 /* mprotect */ };
-  enum { N = sizeof allowed / sizeof *allowed, NEXT = 0, TRAP, ALLOW, KILL, LIST, LABELS };
+  // xs_gpu_call's gate: the calls PanVK's kbase backend makes on the host's /dev/mali0. They are
+  // allowed only from [text_lo + XS_GPU_OFF, + XS_GPU_MAX): iOS code's own calls still trap.
+  static const uint32_t gpu_allowed[] = { 56 /* openat */, 57 /* close */, 29 /* ioctl */, 73 /* ppoll */,
+                                          63 /* read */, 64 /* write */, 25 /* fcntl */, 62 /* lseek */,
+                                          80 /* fstat */, 233 /* madvise */, 67 /* pread64 */, 222 /* mmap */,
+                                          215 /* munmap */, 226 /* mprotect */ };
+  enum { N = sizeof allowed / sizeof *allowed, G = sizeof gpu_allowed / sizeof *gpu_allowed,
+         NEXT = 0, NORMAL, GPU, TRAP, ALLOW, KILL, LIST, GPU_LIST, LABELS };
   uint8_t jt[XS_FILTER_MAX] = { 0 }, jf[XS_FILTER_MAX] = { 0 };
   unsigned where[LABELS] = { 0 }, n = 0;
-  if ((text_lo >> 32) != ((text_hi - 1) >> 32)) return 0;      // the text must not cross a 4 GiB line
+  if ((text_lo >> 32) != ((text_hi - 1) >> 32) ||
+      ((text_lo + XS_GPU_OFF + XS_GPU_MAX - 1) >> 32) != (text_lo >> 32)) return 0;  // no 4 GiB crossing
 #define INSN(c, t, fl, kk) do { f[n] = (struct xs_filter_insn){ (uint16_t)(c), 0, 0, (uint32_t)(kk) }; jt[n] = (t); jf[n] = (fl); n++; } while (0)
   INSN(BPF_LD_W_ABS, NEXT, NEXT, 4);                           // architecture
   INSN(BPF_JEQ_K, NEXT, KILL, AUDIT_ARCH_AARCH64_);
@@ -50,6 +59,13 @@ unsigned xh_task_filter(struct xs_filter_insn *f, uint64_t text_lo, uint64_t tex
   INSN(BPF_LD_W_ABS, NEXT, NEXT, 8);                           // instruction pointer, low word
   INSN(BPF_JGE_K, NEXT, TRAP, text_lo);
   INSN(BPF_JGE_K, TRAP, NEXT, text_hi);
+  // The gate is a range inside the text, so compare absolute low words: the stub need not be mapped
+  // at a 4 GiB boundary (the unit test's old low word zero hid this; a phone maps it at 0x...6000).
+  const uint32_t gate_lo = (uint32_t)(text_lo + XS_GPU_OFF);
+  const uint32_t gate_hi = (uint32_t)(text_lo + XS_GPU_OFF + XS_GPU_MAX);
+  INSN(BPF_JGE_K, NEXT, NORMAL, gate_lo);                       // the GPU gate: a range inside the text
+  INSN(BPF_JGE_K, NORMAL, GPU, gate_hi);
+  where[NORMAL] = n;                                           // ordinary stub text
   INSN(BPF_LD_W_ABS, NEXT, NEXT, 0);                           // system call number
   INSN(BPF_JEQ_K, NEXT, LIST, 222);                            // mmap: its file descriptor is argument 4
   INSN(BPF_LD_W_ABS, NEXT, NEXT, 16 + 4 * 8);
@@ -59,6 +75,12 @@ unsigned xh_task_filter(struct xs_filter_insn *f, uint64_t text_lo, uint64_t tex
   where[LIST] = n;
   INSN(BPF_LD_W_ABS, NEXT, NEXT, 0);
   for (unsigned i = 0; i < N; i++) INSN(BPF_JEQ_K, ALLOW, NEXT, allowed[i]);
+  INSN(BPF_RET_K, NEXT, NEXT, SECCOMP_RET_TRAP_);
+  where[GPU] = n;                                              // the GPU gate's own calls
+  INSN(BPF_LD_W_ABS, NEXT, NEXT, 0);
+  where[GPU_LIST] = n;
+  for (unsigned i = 0; i < G; i++) INSN(BPF_JEQ_K, ALLOW, NEXT, gpu_allowed[i]);
+  INSN(BPF_RET_K, NEXT, NEXT, SECCOMP_RET_TRAP_);
   where[TRAP] = n;
   INSN(BPF_RET_K, NEXT, NEXT, SECCOMP_RET_TRAP_);
   where[ALLOW] = n;
@@ -346,6 +368,15 @@ int xh_tasks_init(const xh_config *c)
 
   struct xs_config *config = (struct xs_config *)(b + XS_CONFIG_OFF);
   config->base = T.base;
+  config->magic = XS_CONFIG_MAGIC;
+  config->gpu_call = T.base + XS_GPU_OFF;
+  // A guest GPU client (Metal/PanVK) may not be able to read the stub region's address from its
+  // own VM map. Pass the gate in the environment the factory and its tasks inherit; the client
+  // validates config->magic and config->gpu_call before calling it. The gate is not a secret:
+  // seccomp still allows its Linux calls only from [T.base + XS_GPU_OFF, + XS_GPU_MAX).
+  char gate_text[32];
+  snprintf(gate_text, sizeof gate_text, "0x%llx", (unsigned long long)(T.base + XS_GPU_OFF));
+  setenv("ONEIOS_GPU_GATE", gate_text, 1);
   config->ram_fd = g_mem.fd;
   config->trap_fd = T.trap_fd;
   config->kick_signal = (uint32_t)KICK_SIGNAL;

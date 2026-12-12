@@ -1,0 +1,50 @@
+Subject: panvk-kbase: route the two device opens through the host-call gate
+
+Apply this after the panvk-kbase kbase-common series (it expects 004 and 006).
+It changes only the two /dev/mali* opens; DRM backends are untouched. The dma-heap
+open inside kbase_kmod.c is handled by kbase_kmod-hostcall.patch and its override
+header. Include this directory in the Mesa include path.
+
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -43,6 +43,8 @@
+ #include "panvk_image.h"
+ #include "panvk_instance.h"
+ #include "panvk_physical_device.h"
++
++#include "mali_hostcall.h"
+ #include "panvk_wsi.h"
+ 
+ #include "pan_afbc.h"
+@@ -365,7 +367,7 @@
+ {
+    int fd;
+ 
+-   fd = open(path, O_RDWR | O_CLOEXEC);
++   fd = mali_host_open(path, MALI_HOST_O_RDWR | MALI_HOST_O_CLOEXEC);
+    if (fd < 0) {
+       return panvk_errorf(instance, VK_ERROR_INCOMPATIBLE_DRIVER,
+                           "failed to open kbase device %s", path);
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -34,6 +34,8 @@
+ #include "panvk_utrace.h"
+ #include "panvk_utrace_perfetto.h"
+ 
++#include "mali_hostcall.h"
++
+ #include "genxml/decode.h"
+ #include "genxml/gen_macros.h"
+ 
+@@ -579,8 +581,9 @@
+        * fresh context instead.  A separate context also means a separate
+        * GPU address space, which matches the per-logical-device VM
+        * semantics of the DRM backends. */
+-      int kbase_fd =
+-         open(physical_device->kbase_node_path, O_RDWR | O_CLOEXEC);
++      int kbase_fd = mali_host_open(
++         physical_device->kbase_node_path,
++         MALI_HOST_O_RDWR | MALI_HOST_O_CLOEXEC);
+       if (kbase_fd >= 0) {
+          device->kmod.dev = pan_kmod_dev_create_with_driver(
+             kbase_fd, physical_device->kmod.dev->flags, "kbase", NULL,

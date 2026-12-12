@@ -14,8 +14,15 @@
 #include "xnuhost/free_report.h"
 #include "xnuhost/free_report_runs.h"
 #include "stub_abi.h"
+#include "mali_hostcall.h"
 #include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <poll.h>
+#include <sys/prctl.h>
+#include <linux/seccomp.h>
+#include <linux/filter.h>
 
 static int failures, checks;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -1608,7 +1615,7 @@ static uint32_t bpf_run(const struct xs_filter_insn *f, unsigned n, uint32_t nr,
 static void test_filter(void)
 {
   struct xs_filter_insn f[XS_FILTER_MAX];
-  const uint64_t lo = 0x7e00000000ull, hi = lo + 3000, none[6] = { 0 };
+  const uint64_t lo = 0x7e01234000ull, hi = lo + 3000, none[6] = { 0 };  // low word nonzero: a real mapping
   unsigned n = xh_task_filter(f, lo, hi, 5, 6);
   CHECK(n > 0 && n <= XS_FILTER_MAX);
   enum { TRAP = 0x00030000, ALLOW = 0x7fff0000, KILL = (int)0x80000000 };
@@ -1620,21 +1627,239 @@ static void test_filter(void)
   CHECK(bpf_run(f, n, 93, hi, none, arm) == TRAP);
   CHECK(bpf_run(f, n, 93, 0x7f00000010ull, none, arm) == TRAP);                 // same low word, other high word
   // the stub: its own calls pass
-  CHECK(bpf_run(f, n, 98, lo + 0x100, none, arm) == (uint32_t)ALLOW);           // futex
+  CHECK(bpf_run(f, n, 98, lo + 0x900, none, arm) == (uint32_t)ALLOW);           // futex
   CHECK(bpf_run(f, n, 139, lo + 0x10, none, arm) == (uint32_t)ALLOW);           // rt_sigreturn
   CHECK(bpf_run(f, n, 220, hi - 4, none, arm) == (uint32_t)ALLOW);              // clone
   CHECK(bpf_run(f, n, 226, lo + 8, none, arm) == (uint32_t)ALLOW);              // mprotect
   // ... but nothing else from there (a jump into the stub's svc with a chosen x8)
-  CHECK(bpf_run(f, n, 221, lo + 0x100, none, arm) == TRAP);                     // execve
-  CHECK(bpf_run(f, n, 56, lo + 0x100, none, arm) == TRAP);                      // openat
-  CHECK(bpf_run(f, n, 129, lo + 0x100, none, arm) == TRAP);                     // kill
+  CHECK(bpf_run(f, n, 221, lo + 0x900, none, arm) == TRAP);                     // execve
+  CHECK(bpf_run(f, n, 56, lo + 0x900, none, arm) == TRAP);                      // openat
+  CHECK(bpf_run(f, n, 129, lo + 0x900, none, arm) == TRAP);                     // kill
   // mmap from the stub: only the two memfds or anonymous memory
-  CHECK(bpf_run(f, n, 222, lo + 0x100, (const uint64_t[6]){ 0, 0, 0, 0, 5, 0 }, arm) == (uint32_t)ALLOW);
-  CHECK(bpf_run(f, n, 222, lo + 0x100, (const uint64_t[6]){ 0, 0, 0, 0, 6, 0 }, arm) == (uint32_t)ALLOW);
-  CHECK(bpf_run(f, n, 222, lo + 0x100, (const uint64_t[6]){ 0, 0, 0, 0, 0xffffffffffffffffull, 0 }, arm) == (uint32_t)ALLOW);
-  CHECK(bpf_run(f, n, 222, lo + 0x100, (const uint64_t[6]){ 0, 0, 0, 0, 7, 0 }, arm) == TRAP);
-  CHECK(bpf_run(f, n, 98, lo + 0x100, none, 0xc000003e) == (uint32_t)KILL);     // another architecture's call
+  CHECK(bpf_run(f, n, 222, lo + 0x900, (const uint64_t[6]){ 0, 0, 0, 0, 5, 0 }, arm) == (uint32_t)ALLOW);
+  CHECK(bpf_run(f, n, 222, lo + 0x900, (const uint64_t[6]){ 0, 0, 0, 0, 6, 0 }, arm) == (uint32_t)ALLOW);
+  CHECK(bpf_run(f, n, 222, lo + 0x900, (const uint64_t[6]){ 0, 0, 0, 0, 0xffffffffffffffffull, 0 }, arm) == (uint32_t)ALLOW);
+  CHECK(bpf_run(f, n, 222, lo + 0x900, (const uint64_t[6]){ 0, 0, 0, 0, 7, 0 }, arm) == TRAP);
+  // the GPU gate at lo + XS_GPU_OFF: the calls PanVK's kbase backend makes on /dev/mali0
+  const uint64_t gpu = lo + XS_GPU_OFF;
+  CHECK(bpf_run(f, n, 56, gpu + 0x10, none, arm) == (uint32_t)ALLOW);           // openat
+  CHECK(bpf_run(f, n, 29, gpu + 0x20, none, arm) == (uint32_t)ALLOW);           // ioctl
+  CHECK(bpf_run(f, n, 73, gpu + 0x30, none, arm) == (uint32_t)ALLOW);           // ppoll
+  CHECK(bpf_run(f, n, 222, gpu + 0x40, (const uint64_t[6]){ 0, 0, 0, 0, 7, 0 }, arm) == (uint32_t)ALLOW);
+  CHECK(bpf_run(f, n, 67, gpu + 0x44, none, arm) == (uint32_t)ALLOW);           // pread64
+  CHECK(bpf_run(f, n, 226, gpu + 0x48, none, arm) == (uint32_t)ALLOW);          // mprotect
+  CHECK(bpf_run(f, n, 57, gpu + 0x4c, none, arm) == (uint32_t)ALLOW);           // close
+  CHECK(bpf_run(f, n, 63, gpu + 0x50, none, arm) == (uint32_t)ALLOW);           // read
+  CHECK(bpf_run(f, n, 64, gpu + 0x54, none, arm) == (uint32_t)ALLOW);           // write
+  CHECK(bpf_run(f, n, 25, gpu + 0x58, none, arm) == (uint32_t)ALLOW);           // fcntl
+  CHECK(bpf_run(f, n, 62, gpu + 0x5c, none, arm) == (uint32_t)ALLOW);           // lseek
+  CHECK(bpf_run(f, n, 80, gpu + 0x60, none, arm) == (uint32_t)ALLOW);           // fstat
+  CHECK(bpf_run(f, n, 233, gpu + 0x64, none, arm) == (uint32_t)ALLOW);          // madvise
+  CHECK(bpf_run(f, n, 215, gpu + 0x68, none, arm) == (uint32_t)ALLOW);          // munmap
+  CHECK(bpf_run(f, n, 221, gpu + 0x50, none, arm) == TRAP);                     // execve is not in the gate
+  CHECK(bpf_run(f, n, 56, lo + XS_GPU_OFF - 4, none, arm) == TRAP);             // just before the gate: ordinary stub text
+  CHECK(bpf_run(f, n, 56, lo + XS_GPU_OFF + XS_GPU_MAX, none, arm) == TRAP);    // just after it
+  CHECK(bpf_run(f, n, 98, lo + 0x900, none, 0xc000003e) == (uint32_t)KILL);     // another architecture's call
   CHECK(xh_task_filter(f, 0xfffff000ull, 0x100001000ull, 5, 6) == 0);           // text across a 4 GiB line
+  CHECK(xh_task_filter(f, 0x7effffff00ull, 0x7effffff80ull, 5, 6) == 0);       // the gate range crosses it
+}
+
+// ---- the real seccomp filter and xs_gpu_call ----------------------------------------------------
+// The interpreter above checks the filter's rules. This test installs the same filter for real, in a
+// forked child, and proves the two things the gate depends on: a call made inside the stub's GPU
+// section reaches /dev/mali0, and a call made from ordinary test text is still trapped. It is opt-in
+// because a host may refuse seccomp, and it needs a phone's /dev/mali0 and a built stub.bin:
+//
+//   XH_GATE_SECCOMP=1 XS_STUB_BIN=$PWD/build/android/stub.bin ./build/host/test_xnuhost
+//
+// The report lives in a shared mapping, not a pipe: after the filter is installed the child may not
+// make an ordinary write() call. A SIGSYS handler in the diagnostic child records the trapped call
+// number and address in the same mapping; the parent kills the child after it reads the result.
+struct gate_report {
+  volatile uint64_t magic;
+  volatile long stage, open, version, flags, syscall_nr, call_ip;
+};
+#define GATE_REPORT_MAGIC 0x4741544552455031ull
+
+#define XH_KBASE_IOCTL_TYPE 0x80u
+#define XH_K_IOC(dir, type, nr, size) (((dir) << 30) | ((size) << 16) | ((type) << 8) | (nr))
+#define XH_K_IOW(type, nr, size) XH_K_IOC(1u, type, nr, size)
+#define XH_K_IOWR(type, nr, size) XH_K_IOC(3u, type, nr, size)
+#define XH_KBASE_IOCTL_VERSION_CHECK_CSF XH_K_IOWR(XH_KBASE_IOCTL_TYPE, 52, 4)
+#define XH_KBASE_IOCTL_SET_FLAGS XH_K_IOW(XH_KBASE_IOCTL_TYPE, 1, 4)
+
+typedef long (*xs_gate_fn)(long, long, long, long, long, long, long);
+
+static struct gate_report *trap_report;
+static void gate_sigsys(int sig, siginfo_t *si, void *uc)
+{
+  (void)sig; (void)uc;
+  if (trap_report) {
+    trap_report->syscall_nr = si->si_syscall;
+    trap_report->call_ip = (long)(uintptr_t)si->si_call_addr;
+    trap_report->stage = 99;
+  }
+  for (;;) { }
+}
+
+static void *gate_blob(const char *path, size_t *size)
+{
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return NULL;
+  struct stat st;
+  if (fstat(fd, &st) < 0 || st.st_size <= 0) { close(fd); return NULL; }
+  *size = (size_t)st.st_size;
+  size_t text_len = (*size + 4095) & ~(size_t)4095;
+  size_t len = (text_len > XS_CONFIG_OFF ? text_len : XS_CONFIG_OFF) + 0x1000;
+  void *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED) { close(fd); return NULL; }
+  size_t got = 0;
+  while (got < *size) {
+    ssize_t n = read(fd, (char *)p + got, *size - got);
+    if (n <= 0) { munmap(p, len); close(fd); return NULL; }
+    got += (size_t)n;
+  }
+  close(fd);
+  if (mprotect(p, text_len, PROT_READ | PROT_EXEC) < 0) { munmap(p, len); return NULL; }
+  struct xs_config *cfg = (struct xs_config *)((char *)p + XS_CONFIG_OFF);
+  cfg->base = (uint64_t)(uintptr_t)p;
+  cfg->magic = XS_CONFIG_MAGIC;
+  cfg->gpu_call = (uint64_t)(uintptr_t)p + XS_GPU_OFF;
+  return p;
+}
+
+static void gate_child(struct gate_report *r, const char *path, int mode)
+{
+  size_t size = 0;
+  void *blob = gate_blob(path, &size);
+  r->stage = 1;
+  if (!blob) { r->stage = 2; _exit(2); }
+
+  if (mode == 0) {
+    struct sigaction sa = { .sa_sigaction = gate_sigsys, .sa_flags = SA_SIGINFO };
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSYS, &sa, NULL);
+    trap_report = r;
+  }
+
+  char gate_text[32];
+  snprintf(gate_text, sizeof gate_text, "0x%llx", (unsigned long long)((uintptr_t)blob + XS_GPU_OFF));
+  setenv("ONEIOS_GPU_GATE", gate_text, 1);
+
+  struct xs_filter_insn f[XS_FILTER_MAX];
+  unsigned n = xh_task_filter(f, (uint64_t)(uintptr_t)blob, (uint64_t)(uintptr_t)blob + size, -1, -1);
+  struct sock_fprog prog = { .len = (unsigned short)n, .filter = (struct sock_filter *)f };
+  if (n == 0 || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0 ||
+      syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) < 0) {
+    r->stage = 3;
+    _exit(3);
+  }
+
+  xs_gate_fn gate = (xs_gate_fn)((char *)blob + XS_GPU_OFF);
+  if (mode == 0) {
+    r->stage = 4;
+    r->open = gate(XS_GPU_OPEN, (long)"/dev/mali0", O_RDWR | O_CLOEXEC, 0, 0, 0, 0);
+    if (r->open >= 0) {
+      uint16_t ver[2] = { 0, 0 };
+      struct { uint32_t create_flags; } flags = { 0 };
+      r->stage = 5;
+      r->version = gate(XS_GPU_IOCTL, r->open, XH_KBASE_IOCTL_VERSION_CHECK_CSF, (long)ver, 0, 0, 0);
+      r->stage = 6;
+      r->flags = gate(XS_GPU_IOCTL, r->open, XH_KBASE_IOCTL_SET_FLAGS, (long)&flags, 0, 0, 0);
+    }
+    r->stage = 7;
+    for (;;) (void)gate(XS_GPU_PPOLL, 0, 0, 0, 0, 8, 0);
+  }
+
+  if (mode == 2) {
+    r->stage = 20;
+    if (mali_hostcall_init() < 0) { r->stage = 21; for (;;) { } }
+    r->stage = 22;
+    r->open = mali_host_open("/dev/mali0", O_RDWR | O_CLOEXEC, 0);
+    if (r->open >= 0) {
+      uint16_t ver[2] = { 0, 0 };
+      struct { uint32_t create_flags; } flags = { 0 };
+      r->stage = 23;
+      r->version = mali_host_ioctl(r->open, XH_KBASE_IOCTL_VERSION_CHECK_CSF, ver);
+      r->stage = 24;
+      r->flags = mali_host_ioctl(r->open, XH_KBASE_IOCTL_SET_FLAGS, &flags);
+      r->stage = 25;
+      (void)mali_host_close(r->open);
+    }
+    r->stage = 7;
+    for (;;) { }
+  }
+
+  // Ordinary test text, not the stub: this must be trapped even though it is a system call the gate
+  // itself could make. No SIGSYS handler is installed in this mode, so the kernel's default action
+  // ends the child and the parent sees SIGSYS.
+  r->stage = 10;
+  (void)syscall(SYS_getpid);
+  r->stage = 11;
+  for (;;) { }
+}
+
+static void test_gate_seccomp(void)
+{
+  const char *path = getenv("XS_STUB_BIN");
+  if (!path || !*path) path = "build/android/stub.bin";
+  if (access(path, R_OK) < 0) {
+    printf("skip gate seccomp: no %s (set XS_STUB_BIN)\n", path);
+    return;
+  }
+
+  struct gate_report *r = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (r == MAP_FAILED) { CHECK(0); return; }
+  r->magic = GATE_REPORT_MAGIC;
+  r->stage = 0;
+
+  pid_t pid = fork();
+  if (pid == 0) { gate_child(r, path, 0); _exit(4); }
+  for (int i = 0; i < 50 && r->stage < 7 && r->stage != 99; i++) usleep(100000);
+  kill(pid, SIGKILL);
+  int status = 0;
+  waitpid(pid, &status, 0);
+
+  CHECK(r->magic == GATE_REPORT_MAGIC);
+  CHECK(r->stage == 7);
+  CHECK(r->open >= 0);
+  CHECK(r->version == 0);
+  CHECK(r->flags == 0);
+  if (r->stage != 7 || r->open < 0 || r->version != 0 || r->flags != 0)
+    printf("gate seccomp: stage=%ld open=%ld version=%ld flags=%ld syscall=%ld ip=0x%lx wait=%s signal=%d exit=%d\n",
+           r->stage, r->open, r->version, r->flags, r->syscall_nr, (unsigned long)r->call_ip,
+           WIFSIGNALED(status) ? "signal" : WIFEXITED(status) ? "exit" : "other",
+           WIFSIGNALED(status) ? WTERMSIG(status) : 0, WIFEXITED(status) ? WEXITSTATUS(status) : 0);
+
+  r->stage = 0;
+  r->open = r->version = r->flags = -1;
+  pid = fork();
+  if (pid == 0) { gate_child(r, path, 2); _exit(6); }
+  for (int i = 0; i < 50 && r->stage < 7; i++) usleep(100000);
+  kill(pid, SIGKILL);
+  status = 0;
+  waitpid(pid, &status, 0);
+  CHECK(r->stage == 7);
+  CHECK(r->open >= 0);
+  CHECK(r->version == 0);
+  CHECK(r->flags == 0);
+  if (r->stage != 7 || r->open < 0 || r->version != 0 || r->flags != 0)
+    printf("hostcall seccomp: stage=%ld open=%ld version=%ld flags=%ld wait=%s signal=%d exit=%d\n",
+           r->stage, r->open, r->version, r->flags,
+           WIFSIGNALED(status) ? "signal" : WIFEXITED(status) ? "exit" : "other",
+           WIFSIGNALED(status) ? WTERMSIG(status) : 0, WIFEXITED(status) ? WEXITSTATUS(status) : 0);
+
+  r->stage = 0;
+  r->syscall_nr = 0;
+  pid = fork();
+  if (pid == 0) { gate_child(r, path, 1); _exit(5); }
+  status = 0;
+  waitpid(pid, &status, 0);
+  CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS);
+  if (!(WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS))
+    printf("gate seccomp: ordinary syscall was not trapped (stage=%ld wait status 0x%x)\n", r->stage, status);
+
+  munmap(r, 4096);
 }
 
 // The values of a thread's to_host word (stub_abi.h): the acknowledgement of the deferred maps is its own value, so the
@@ -2852,6 +3077,7 @@ int main(void)
   test_input_filter();
   test_input_script();
   test_filter();
+  if (getenv("XH_GATE_SECCOMP")) test_gate_seccomp();
   test_host_event_states();
   test_queue_join();
   test_fault_access();

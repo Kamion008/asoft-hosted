@@ -1,0 +1,26 @@
+name: Host tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: host-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the host test
+        working-directory: engine/runtime/xnuhost
+        run: make build/host/test_xnuhost
+      - name: Run the host test
+        working-directory: engine/runtime/xnuhost
+        run: ./build/host/test_xnuhost

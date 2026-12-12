@@ -11,6 +11,9 @@
 // The region: 1 GiB at the top of what iOS may not use (xh_info.user_va_limit is its base).
 #define XS_REGION_SIZE    0x40000000ull
 #define XS_TEXT_MAX       0x10000ull     // the stub's code, read + execute
+#define XS_GPU_OFF        0x100ull       // xs_gpu_call: the only stub text a GPU client may enter (stub.ld)
+#define XS_GPU_MAX        0x800ull       // its section's ceiling; the seccomp filter allows its calls only here
+#define XS_CONFIG_MAGIC   0x4f4e45494f534750ull // "ONEIOSGP": a guest GPU client checks it after finding xs_config
 #define XS_CONFIG_OFF     0x10000ull     // struct xs_config, private
 #define XS_BOOTSTACK_OFF  0x20000ull     // the service thread's stack
 #define XS_BOOTSTACK_SIZE 0x10000ull
@@ -92,6 +95,9 @@ struct xs_config {
   uint32_t kick_signal;                // the signal xnuhost sends to force a trap
   int32_t  uid;                        // setresuid/setresgid target, -1 = keep
   uint32_t filter_length;              // 0 = no seccomp (hosts without it; svc is then not trapped)
+  uint32_t reserved;
+  uint64_t magic;                      // XS_CONFIG_MAGIC
+  uint64_t gpu_call;                   // base + XS_GPU_OFF: xs_gpu_call, for a guest GPU client
   struct xs_filter_insn filter[XS_FILTER_MAX];
 };
 
@@ -147,6 +153,27 @@ static inline bool xs_host_event_has_ack(uint32_t event) { return event == XS_HO
 #define XS_OP_CLONE    4u              // new thread: area index in va, trap memfd offset in offset
 #define XS_OP_EXIT     5u              // exit_group
 #define XS_OPS_MAX     320             // the task's deferred maps and unmaps (up to 256) and the order itself
+
+// The GPU host-call gate (xs_gpu_call, stub.c). It is not an xs_op: the guest GPU client calls the
+// gate itself from its own thread, so the Linux call runs in the task process and its buffer stays
+// valid without a copy. The seccomp filter allows these calls only from [base + XS_GPU_OFF,
+// + XS_GPU_MAX); every other system call from iOS code is still trapped into XNU.
+enum {
+  XS_GPU_OPEN = 1,                     // (path, flags, mode) -> fd
+  XS_GPU_IOCTL,                        // (fd, request, arg) -> result
+  XS_GPU_MMAP,                        // (addr, length, prot, flags, fd, offset) -> pointer
+  XS_GPU_MUNMAP,                      // (addr, length) -> result
+  XS_GPU_CLOSE,                       // (fd) -> result
+  XS_GPU_PPOLL,                       // (fds, nfds, timeout, sigmask, sigsetsize) -> ready
+  XS_GPU_READ,                        // (fd, buffer, count) -> bytes
+  XS_GPU_WRITE,                       // (fd, buffer, count) -> bytes
+  XS_GPU_FCNTL,                       // (fd, command, arg) -> result
+  XS_GPU_LSEEK,                       // (fd, offset, whence) -> offset
+  XS_GPU_FSTAT,                       // (fd, statbuf) -> result
+  XS_GPU_MADVISE,                     // (addr, length, advice) -> result
+  XS_GPU_MPROTECT,                    // (addr, length, prot) -> result
+  XS_GPU_PREAD,                       // (fd, buffer, count, offset) -> bytes
+};
 
 // The deferred queue (task.c, map-defer, map-join=1) joins `op` to `last`, the entry before it, where one host call does
 // what the two did, in the same order (host-overhead, 2026-11-15; the map rules as upstream extended them 2026-11-29).
