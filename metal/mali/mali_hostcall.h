@@ -14,6 +14,7 @@
 #define MALI_HOSTCALL_H
 
 #include <poll.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/stat.h>

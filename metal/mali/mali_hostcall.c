@@ -316,7 +316,17 @@ int mali_host_ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *time
       if (is_gpu_fd(fds[i].fd))
         return gate_int(g_gate(XS_GPU_PPOLL, (long)fds, (long)nfds, (long)timeout, (long)sigmask, 8, 0));
   }
+#if defined(__APPLE__)
+  int timeout_ms = -1;
+  if (timeout) {
+    if (timeout->tv_sec > INT32_MAX / 1000 - 1) timeout_ms = INT32_MAX;
+    else timeout_ms = (int)(timeout->tv_sec * 1000 + timeout->tv_nsec / 1000000);
+  }
+  // Darwin has no ppoll; kbase passes a NULL mask, so poll keeps the same timeout behaviour.
+  return poll(fds, nfds, timeout_ms);
+#else
   return ppoll(fds, nfds, timeout, sigmask);
+#endif
 }
 
 int mali_host_dup(int fd)
@@ -327,7 +337,16 @@ int mali_host_dup(int fd)
 
 int mali_host_dup3(int oldfd, int newfd, int flags)
 {
+#if defined(__APPLE__)
+  // Darwin has no dup3. dup2 cannot set CLOEXEC atomically; set it afterwards.
+  int r = dup2(oldfd, newfd);
+  if (r >= 0 && (flags & O_CLOEXEC)) {
+    int fdflags = fcntl(newfd, F_GETFD);
+    if (fdflags >= 0) fcntl(newfd, F_SETFD, fdflags | FD_CLOEXEC);
+  }
+#else
   int r = dup3(oldfd, newfd, flags);
+#endif
   if (r >= 0 && is_gpu_fd(oldfd)) track(r, 1);
   return r;
 }
