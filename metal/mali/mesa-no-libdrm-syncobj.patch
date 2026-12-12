@@ -1,0 +1,69 @@
+Subject: util: add no-op syncobj shims to the no-libdrm libdrm.h
+
+The kbase backend signals through its own seqno cells, so the DRM syncobj
+paths in PanVK are never executed there, but they still have to compile.
+Provide -ENOSYS stubs in the no-libdrm shim instead of requiring
+<xf86drm.h> on Darwin/iOS.
+
+--- a/src/util/libdrm.h
++++ b/src/util/libdrm.h
+@@ -161,6 +161,59 @@
+ static inline void
+ drmFreeVersion(struct _drmVersion *v) {}
+ 
++/* Syncobj helpers.  The kbase backend never uses DRM syncobjs (it has its
++ * own seqno-based signalling), so these only need to exist for the DRM
++ * paths to compile on a platform without libdrm.
++ */
++static inline int
++drmSyncobjCreate(int fd, uint32_t flags, uint32_t *handle) { return -ENOSYS; }
++
++static inline int
++drmSyncobjDestroy(int fd, uint32_t handle) { return -ENOSYS; }
++
++static inline int
++drmSyncobjHandleToFD(int fd, uint32_t handle, int *obj_fd) { return -ENOSYS; }
++
++static inline int
++drmSyncobjFDToHandle(int fd, int obj_fd, uint32_t *handle) { return -ENOSYS; }
++
++static inline int
++drmSyncobjImportSyncFile(int fd, uint32_t handle, int sync_file_fd) { return -ENOSYS; }
++
++static inline int
++drmSyncobjExportSyncFile(int fd, uint32_t handle, int *sync_file_fd) { return -ENOSYS; }
++
++static inline int
++drmSyncobjWait(int fd, uint32_t *handles, unsigned num_handles,
++               int64_t timeout_nsec, unsigned flags,
++               uint32_t *first_signaled) { return -ENOSYS; }
++
++static inline int
++drmSyncobjReset(int fd, const uint32_t *handles, uint32_t handle_count) { return -ENOSYS; }
++
++static inline int
++drmSyncobjSignal(int fd, const uint32_t *handles, uint32_t handle_count) { return -ENOSYS; }
++
++static inline int
++drmSyncobjTimelineSignal(int fd, const uint32_t *handles,
++                         uint64_t *points, uint32_t handle_count) { return -ENOSYS; }
++
++static inline int
++drmSyncobjTimelineWait(int fd, uint32_t *handles, uint64_t *points,
++                       unsigned num_handles,
++                       int64_t timeout_nsec, unsigned flags,
++                       uint32_t *first_signaled) { return -ENOSYS; }
++
++static inline int
++drmSyncobjQuery(int fd, uint32_t *handles, uint64_t *points,
++                uint32_t handle_count) { return -ENOSYS; }
++
++static inline int
++drmSyncobjTransfer(int fd,
++                   uint32_t dst_handle, uint64_t dst_point,
++                   uint32_t src_handle, uint64_t src_point,
++                   uint32_t flags) { return -ENOSYS; }
++
+ #endif
+ 
+ #endif
