@@ -1,0 +1,16 @@
+Subject: pan_perf: do not include xf86drm.h
+
+pan_perf.c uses nothing from libdrm, and the header does not exist on
+Darwin/iOS. Dropping the include keeps the KMD-agnostic perf code
+building without HAVE_LIBDRM.
+
+--- a/src/panfrost/perf/pan_perf.c
++++ b/src/panfrost/perf/pan_perf.c
+@@ -6,7 +6,6 @@
+ 
+ #include <assert.h>
+ #include <string.h>
+-#include <xf86drm.h>
+ 
+ #include "util/macros.h"
+ #include "util/ralloc.h"

@@ -70,6 +70,7 @@ jobs:
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-kbase-only-kmod.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-no-libdrm-kmod.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-no-libdrm-syncobj.patch"
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-no-libdrm-perf.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-kbase-darwin.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-darwin-image-modifier.patch"
       - name: Write the iOS cross file
