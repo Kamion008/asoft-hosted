@@ -2692,7 +2692,7 @@ static void test_free_report(void)
         xh_fr_keep_per_queue(1, 32) == 1);
   // The kernel's copy (kernel/patches/oneios-hosted/0058-free-page-report.patch adds osfmk/arm64/hosted/free_report.h)
   // is this header, line for line.
-  FILE *patch = fopen("../../kernel/patches/oneios-hosted/0058-free-page-report.patch", "r"), *ours = fopen("include/xnuhost/free_report.h", "r");
+  FILE *patch = fopen("../../../kernel/hosted-patches/0058-free-page-report.patch", "r"), *ours = fopen("include/xnuhost/free_report.h", "r");
   CHECK(patch && ours);
   if (patch && ours) {
     char line[512], mine[512];
@@ -2741,7 +2741,7 @@ static void test_free_report(void)
   CHECK(xh_fr_neighbours(5, 5, 100, 1, &behind) == 0 && behind == 0);   // run 1: 0058's way
   CHECK(xh_fr_neighbours(5, 5, 0, 256, &behind) == 0 && behind == 0);
   // The kernel's copy (0066-free-page-runs.patch adds osfmk/arm64/hosted/free_report_runs.h) is this header.
-  patch = fopen("../../kernel/patches/oneios-hosted/0066-free-page-runs.patch", "r");
+  patch = fopen("../../../kernel/hosted-patches/0066-free-page-runs.patch", "r");
   ours = fopen("include/xnuhost/free_report_runs.h", "r");
   CHECK(patch && ours);
   if (patch && ours) {
