@@ -97,6 +97,23 @@ jobs:
           CROSS
           sed -i '' 's/^          //' ios.cross
           cat ios.cross
+      - name: Build the native Mesa helper tools
+        env:
+          CFLAGS: -I${{ github.workspace }}/metal/mali -I${{ github.workspace }}/metal/mali/linux-compat
+          CXXFLAGS: -I${{ github.workspace }}/metal/mali -I${{ github.workspace }}/metal/mali/linux-compat
+          PKG_CONFIG_PATH: ${{ github.workspace }}/SPIRV-Tools/install/lib/pkgconfig:/opt/homebrew/lib/pkgconfig:/usr/local/lib/pkgconfig
+        run: |
+          meson setup build-host mesa \
+            -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=panfrost \
+            -Dpanfrost-kmds=kbase -Dglx=disabled -Degl=disabled \
+            -Dllvm=enabled -Dtools= -Dvideo-codecs= -Dvalgrind=disabled \
+            -Dbuild-tests=false -Dinstall-mesa-clc=true -Dinstall-precomp-compiler=true
+          meson compile -C build-host mesa_clc vtn_bindgen2 panfrost_compile
+          mkdir -p host-tools
+          ln -sf "$PWD/build-host/src/compiler/clc/mesa_clc" host-tools/
+          ln -sf "$PWD/build-host/src/compiler/spirv/vtn_bindgen2" host-tools/
+          ln -sf "$PWD/build-host/src/panfrost/clc/panfrost_compile" host-tools/
+          echo "$PWD/host-tools" >> "$GITHUB_PATH"
       - name: Configure
         env:
           PKG_CONFIG_PATH: ${{ github.workspace }}/SPIRV-Tools/install/lib/pkgconfig:/opt/homebrew/lib/pkgconfig:/usr/local/lib/pkgconfig
@@ -105,7 +122,7 @@ jobs:
             -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=panfrost \
             -Dpanfrost-kmds=kbase -Dglx=disabled -Degl=disabled \
             -Dllvm=enabled -Dtools= -Dvideo-codecs= -Dvalgrind=disabled \
-            -Dbuild-tests=false
+            -Dbuild-tests=false -Dmesa-clc=system -Dprecomp-compiler=system
       - name: Build
         run: meson compile -C build-ios
       - name: Keep the Mach-O library
