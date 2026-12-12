@@ -23,4 +23,4 @@ jobs:
         run: make build/host/test_xnuhost
       - name: Run the host test
         working-directory: engine/runtime/xnuhost
-        run: ASAN_OPTIONS=detect_leaks=0 stdbuf -oL -eL ./build/host/test_xnuhost
+        run: ASAN_OPTIONS=detect_leaks=0 ./build/host/test_xnuhost

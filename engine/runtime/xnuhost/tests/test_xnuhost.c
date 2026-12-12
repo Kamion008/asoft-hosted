@@ -3060,6 +3060,7 @@ static void test_config_port(const char *dir)
 
 int main(void)
 {
+  setvbuf(stdout, NULL, _IONBF, 0);
   char dir[] = "/tmp/xnuhost-test-XXXXXX";
   if (!mkdtemp(dir)) return 2;
   xh_log_open(NULL, XH_LOG_ERROR);
