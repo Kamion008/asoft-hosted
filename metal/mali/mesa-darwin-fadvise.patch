@@ -1,0 +1,19 @@
+Subject: panvk: only use posix_fadvise where it exists
+
+The BC raw-store spill drops the written page-cache copy with
+posix_fadvise(POSIX_FADV_DONTNEED), which Darwin/iOS does not provide.
+It is only an optimisation, so keep it on Linux and Android.
+
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -2081,8 +2081,10 @@
+                          SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE |
+                             SYNC_FILE_RANGE_WAIT_AFTER);
+ #endif
++#if DETECT_OS_LINUX || DETECT_OS_ANDROID
+       if (ok)
+          posix_fadvise(fd, off, raw->size, POSIX_FADV_DONTNEED);
++#endif
+    }
+ 
+    simple_mtx_lock(&bc_raw_lock);
