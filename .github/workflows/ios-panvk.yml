@@ -86,6 +86,9 @@ jobs:
           pkg-config = 'pkg-config'
           llvm-config = '$LLVM_CONFIG'
 
+          [properties]
+          needs_exe_wrapper = true
+
           [host_machine]
           system = 'darwin'
           cpu_family = 'aarch64'
