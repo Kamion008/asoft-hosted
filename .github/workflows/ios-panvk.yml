@@ -56,6 +56,9 @@ jobs:
         run: |
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/panvk-kbase-device-open.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/kbase_kmod-hostcall.patch"
+          cp "$GITHUB_WORKSPACE/metal/mali/mali_hostcall.c" mesa/src/panfrost/lib/kmod/
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-kbase-only-kmod.patch"
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-no-libdrm-kmod.patch"
       - name: Write the iOS cross file
         run: |
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"

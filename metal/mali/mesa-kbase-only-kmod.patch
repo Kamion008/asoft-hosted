@@ -1,0 +1,33 @@
+Subject: panfrost/kmod: compile only the selected backend
+
+With panfrost-kmds=kbase the DRM backend sources were still compiled, which
+pulled in xf86drm.h on a Darwin/iOS build. Select each source by its kmd and
+add the guest host-call forwarder to the kbase library.
+
+--- a/src/panfrost/lib/kmod/meson.build
++++ b/src/panfrost/lib/kmod/meson.build
+@@ -1,14 +1,18 @@
+ # Copyright © 2023 Collabora
+ # SPDX-License-Identifier: MIT
+ 
+-libpankmod_lib_files = files(
+-  'pan_kmod.c',
+-  'panfrost_kmod.c',
+-  'panthor_kmod.c',
+-)
++libpankmod_lib_files = files('pan_kmod.c')
++
++if panfrost_kmds.contains('panfrost')
++  libpankmod_lib_files += files('panfrost_kmod.c')
++endif
++
++if panfrost_kmds.contains('panthor')
++  libpankmod_lib_files += files('panthor_kmod.c')
++endif
+ 
+ if panfrost_kmds.contains('kbase')
+-  libpankmod_lib_files += files('kbase_kmod.c')
++  libpankmod_lib_files += files('kbase_kmod.c', 'mali_hostcall.c')
+ endif
+ 
+ libpankmod_lib = static_library(

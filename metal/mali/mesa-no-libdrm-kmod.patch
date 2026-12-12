@@ -1,0 +1,77 @@
+Subject: pan_kmod: build without libdrm for a non-DRM backend
+
+The kbase backend does not use DRM fds. Guard the DRM version probe and the
+dma-buf handle import so a Darwin/iOS build does not need <xf86drm.h>. The DRM
+backends keep their existing behaviour when HAVE_LIBDRM is set.
+
+--- a/src/panfrost/lib/kmod/pan_kmod.c
++++ b/src/panfrost/lib/kmod/pan_kmod.c
+@@ -5,7 +5,9 @@
+ 
+ #include <errno.h>
+ #include <string.h>
++#if defined(HAVE_LIBDRM)
+ #include <xf86drm.h>
++#endif
+ 
+ #include "util/cache_ops.h"
+ #include "util/u_memory.h"
+@@ -104,6 +106,7 @@
+ pan_kmod_dev_create(int fd, uint32_t flags,
+                     const struct pan_kmod_allocator *allocator)
+ {
++#if defined(HAVE_LIBDRM)
+    drmVersionPtr version = drmGetVersion(fd);
+ 
+    if (!version)
+@@ -122,6 +125,13 @@
+ 
+    drmFreeVersion(version);
+    return dev;
++#else
++   (void)fd;
++   (void)flags;
++   (void)allocator;
++   errno = ENODEV;
++   return NULL;
++#endif
+ }
+ 
+ void
+@@ -194,7 +204,6 @@
+ pan_kmod_bo_import(struct pan_kmod_dev *dev, int fd)
+ {
+    struct pan_kmod_bo *bo = NULL;
+-   struct pan_kmod_bo **slot;
+ 
+    simple_mtx_lock(&dev->handle_to_bo.lock);
+ 
+@@ -221,6 +230,8 @@
+       goto out_unlock;
+    }
+ 
++#if defined(HAVE_LIBDRM)
++   struct pan_kmod_bo **slot;
+    uint32_t handle;
+    int ret = drmPrimeFDToHandle(dev->fd, fd, &handle);
+    if (ret)
+@@ -249,14 +260,19 @@
+    }
+ 
+    assert(p_atomic_read(&bo->refcnt) > 0);
++#else
++   mesa_loge("dmabuf import is not available without libdrm");
++#endif
+ 
+ out_unlock:
+    simple_mtx_unlock(&dev->handle_to_bo.lock);
+ 
+    return bo;
+ 
++#if defined(HAVE_LIBDRM)
+ err_close_handle:
+    drmCloseBufferHandle(dev->fd, handle);
++#endif
+ 
+ err_unlock:
+    simple_mtx_unlock(&dev->handle_to_bo.lock);
