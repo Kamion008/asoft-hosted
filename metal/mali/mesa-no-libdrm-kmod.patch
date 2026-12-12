@@ -1,8 +1,9 @@
 Subject: pan_kmod: build without libdrm for a non-DRM backend
 
-The kbase backend does not use DRM fds. Guard the DRM version probe and the
-dma-buf handle import so a Darwin/iOS build does not need <xf86drm.h>. The DRM
-backends keep their existing behaviour when HAVE_LIBDRM is set.
+The kbase backend does not use DRM fds. Guard the DRM version probe, the
+dma-buf handle import/export and drmIoctl so a Darwin/iOS build does not need
+<xf86drm.h>. The DRM backends keep their existing behaviour when HAVE_LIBDRM
+is set.
 
 --- a/src/panfrost/lib/kmod/pan_kmod.c
 +++ b/src/panfrost/lib/kmod/pan_kmod.c
@@ -75,3 +76,50 @@ backends keep their existing behaviour when HAVE_LIBDRM is set.
  
  err_unlock:
     simple_mtx_unlock(&dev->handle_to_bo.lock);
+--- a/src/panfrost/lib/kmod/pan_kmod.h
++++ b/src/panfrost/lib/kmod/pan_kmod.h
+@@ -22,7 +22,11 @@
+ #include <fcntl.h>
+ #include <inttypes.h>
+ #include <unistd.h>
++#if defined(HAVE_LIBDRM)
+ #include <xf86drm.h>
++#else
++#include <sys/ioctl.h>
++#endif
+ 
+ #include "drm-uapi/drm.h"
+ 
+@@ -667,11 +671,15 @@
+    void *user_priv;
+ };
+ 
++#if defined(HAVE_LIBDRM)
+ #define pan_kmod_ioctl(fd, op, arg)                                          \
+    ({                                                                        \
+       PAN_TRACE_SCOPE(PAN_TRACE_LIB_KMOD, "pan_kmod_ioctl op=" #op);         \
+       drmIoctl(fd, op, arg);                                                 \
+    })
++#else
++#define pan_kmod_ioctl(fd, op, arg) ioctl(fd, op, arg)
++#endif
+ 
+ struct pan_kmod_dev *
+ pan_kmod_dev_create(int fd, uint32_t flags,
+@@ -763,11 +771,16 @@
+       if (fd < 0)
+          return -1;
+    } else {
++#if defined(HAVE_LIBDRM)
+       if (drmPrimeHandleToFD(bo->dev->fd, bo->handle,
+                              DRM_CLOEXEC | DRM_RDWR, &fd)) {
+          mesa_loge("drmPrimeHandleToFD() failed (err=%d)", errno);
+          return -1;
+       }
++#else
++      errno = ENOSYS;
++      return -1;
++#endif
+    }
+ 
+    if (bo->dev->ops->bo_export && bo->dev->ops->bo_export(bo, fd)) {
