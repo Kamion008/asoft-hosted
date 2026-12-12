@@ -22,6 +22,7 @@ jobs:
     env:
       MESA_COMMIT: 5a07217f034b3e50d8c7c7794f97a2df1742613b
       PANVK_KBASE_COMMIT: cf70e02b918e1864cbcd746a7fefa57b96c673ce
+      SPIRV_TOOLS_COMMIT: 1d89bca7e0bb43b2257942580fb0d17e29e76436
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools
@@ -29,12 +30,21 @@ jobs:
           brew install meson ninja llvm spirv-llvm-translator pkg-config cmake
           python3 -m pip install --break-system-packages mako pyyaml packaging
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+      - name: Cache SPIRV-Tools
+        id: spirv-cache
+        uses: actions/cache@v4
+        with:
+          path: SPIRV-Tools/install
+          key: spirv-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.SPIRV_TOOLS_COMMIT }}
       - name: Build SPIRV-Tools
+        if: steps.spirv-cache.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Tools.git
+          git clone https://github.com/KhronosGroup/SPIRV-Tools.git
           cd SPIRV-Tools
+          git checkout "$SPIRV_TOOLS_COMMIT"
           python3 utils/git-sync-deps
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DSPIRV_SKIP_TESTS=ON             -DSPIRV_SKIP_EXECUTABLES=ON -DCMAKE_INSTALL_PREFIX="$PWD/install"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DSPIRV_SKIP_TESTS=ON \
+            -DSPIRV_SKIP_EXECUTABLES=ON -DCMAKE_INSTALL_PREFIX="$PWD/install"
           cmake --build build -j4
           cmake --install build
       - name: Fetch the pinned Mesa
