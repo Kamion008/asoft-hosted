@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       MESA_COMMIT: 5a07217f034b3e50d8c7c7794f97a2df1742613b
