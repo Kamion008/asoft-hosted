@@ -94,6 +94,10 @@ jobs:
           [properties]
           needs_exe_wrapper = true
 
+          [built-in options]
+          c_link_args = ['-Wl,-undefined,dynamic_lookup']
+          cpp_link_args = ['-Wl,-undefined,dynamic_lookup']
+
           [host_machine]
           system = 'darwin'
           cpu_family = 'aarch64'
