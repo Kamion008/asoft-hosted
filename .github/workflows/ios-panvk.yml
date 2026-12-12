@@ -77,10 +77,10 @@ jobs:
           HERE="$GITHUB_WORKSPACE"
           cat > ios.cross <<CROSS
           [binaries]
-          c = ['xcrun', '--sdk', 'iphoneos', 'clang']
-          cpp = ['xcrun', '--sdk', 'iphoneos', 'clang++']
-          objc = ['xcrun', '--sdk', 'iphoneos', 'clang']
-          objcpp = ['xcrun', '--sdk', 'iphoneos', 'clang++']
+          c = ['xcrun', '--sdk', 'iphoneos', 'clang', '-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK', '-I$HERE/metal/mali', '-I$HERE/metal/mali/linux-compat']
+          cpp = ['xcrun', '--sdk', 'iphoneos', 'clang++', '-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK', '-I$HERE/metal/mali', '-I$HERE/metal/mali/linux-compat']
+          objc = ['xcrun', '--sdk', 'iphoneos', 'clang', '-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK']
+          objcpp = ['xcrun', '--sdk', 'iphoneos', 'clang++', '-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK']
           ar = ['xcrun', '--sdk', 'iphoneos', 'ar']
           strip = ['xcrun', '--sdk', 'iphoneos', 'strip']
           pkg-config = 'pkg-config'
@@ -91,12 +91,6 @@ jobs:
           cpu_family = 'aarch64'
           cpu = 'aarch64'
           endian = 'little'
-
-          [built-in options]
-          c_args = ['-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK', '-I$HERE/metal/mali', '-I$HERE/metal/mali/linux-compat']
-          cpp_args = ['-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK', '-I$HERE/metal/mali', '-I$HERE/metal/mali/linux-compat']
-          c_link_args = ['-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK']
-          cpp_link_args = ['-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK']
           CROSS
           sed -i '' 's/^          //' ios.cross
           cat ios.cross
