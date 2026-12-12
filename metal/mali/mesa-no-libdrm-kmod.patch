@@ -69,7 +69,7 @@ is set.
     simple_mtx_unlock(&dev->handle_to_bo.lock);
 --- a/src/panfrost/lib/kmod/pan_kmod.h
 +++ b/src/panfrost/lib/kmod/pan_kmod.h
-@@ -22,7 +22,11 @@
+@@ -22,7 +22,12 @@
  #include <fcntl.h>
  #include <inttypes.h>
  #include <unistd.h>
@@ -77,11 +77,12 @@ is set.
  #include <xf86drm.h>
 +#else
 +#include <sys/ioctl.h>
++#include "util/libdrm.h"
 +#endif
  
  #include "drm-uapi/drm.h"
  
-@@ -667,11 +671,15 @@
+@@ -667,11 +672,15 @@
     void *user_priv;
  };
  
@@ -97,7 +98,7 @@ is set.
  
  struct pan_kmod_dev *
  pan_kmod_dev_create(int fd, uint32_t flags,
-@@ -763,11 +771,16 @@
+@@ -763,11 +772,16 @@
        if (fd < 0)
           return -1;
     } else {
