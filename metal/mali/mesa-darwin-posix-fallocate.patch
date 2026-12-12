@@ -1,0 +1,26 @@
+Subject: disk cache: do not use posix_fallocate on Apple
+
+Mesa's has_function('posix_fallocate') check succeeds against the iOS
+SDK, but the function is not declared in its headers, so the call is a
+-Werror=implicit-function-declaration error. Fall back to ftruncate on
+Apple, where the disk-space guarantee is not available anyway.
+
+--- a/src/util/disk_cache_os.c
++++ b/src/util/disk_cache_os.c
+@@ -34,6 +34,7 @@
+ 
+ #include "util/compress.h"
+ #include "util/crc32.h"
++#include "util/detect_os.h"
+ #include "util/u_debug.h"
+ #include "util/disk_cache.h"
+ #include "util/disk_cache_os.h"
+@@ -1143,7 +1144,7 @@
+    /* Force the index file to be the expected size. */
+    size_t size = sizeof(*cache->size) + CACHE_INDEX_MAX_KEYS * CACHE_KEY_SIZE;
+    if (sb.st_size != size) {
+-#if HAVE_POSIX_FALLOCATE
++#if HAVE_POSIX_FALLOCATE && !DETECT_OS_APPLE
+       /* posix_fallocate() ensures disk space is allocated otherwise it
+        * fails if there is not enough space on the disk.
+        */
