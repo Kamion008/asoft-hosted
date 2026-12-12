@@ -1,0 +1,95 @@
+# Cross-build the kbase PanVK Vulkan library for iOS on a macOS runner.
+# The Mesa tree is fetched at the pin, the kbase series and the OneiOS host-call hooks are applied,
+# and Meson uses the iPhoneOS SDK from Xcode. This is a build check: no Mali device exists on the runner.
+name: iOS PanVK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-panvk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      MESA_COMMIT: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+      PANVK_KBASE_COMMIT: cf70e02b918e1864cbcd746a7fefa57b96c673ce
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          brew install meson ninja llvm spirv-tools spirv-llvm-translator pkg-config
+          python3 -m pip install --break-system-packages mako pyyaml packaging
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+      - name: Fetch the pinned Mesa
+        run: |
+          curl -L --fail --retry 5 \
+            "https://gitlab.freedesktop.org/mesa/mesa/-/archive/$MESA_COMMIT/mesa-$MESA_COMMIT.tar.gz" \
+            -o mesa.tar.gz
+          tar -xzf mesa.tar.gz
+          mv "mesa-$MESA_COMMIT" mesa
+          git -C mesa init -q
+          git -C mesa add -A
+          git -C mesa -c user.name=ci -c user.email=ci@example.com commit -qm base
+      - name: Apply the kbase patch series
+        run: |
+          git clone --filter=blob:none https://github.com/zenithblue-oss/panvk-kbase-android.git panvk-kbase
+          git -C panvk-kbase checkout "$PANVK_KBASE_COMMIT"
+          ./panvk-kbase/scripts/apply-patches.sh --profile g615-v11-csf --mesa mesa
+      - name: Apply the OneiOS host-call hooks
+        run: |
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/panvk-kbase-device-open.patch"
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/kbase_kmod-hostcall.patch"
+      - name: Write the iOS cross file
+        run: |
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          HERE="$GITHUB_WORKSPACE"
+          cat > ios.cross <<CROSS
+          [binaries]
+          c = ['xcrun', '--sdk', 'iphoneos', 'clang']
+          cpp = ['xcrun', '--sdk', 'iphoneos', 'clang++']
+          ar = ['xcrun', '--sdk', 'iphoneos', 'ar']
+          strip = ['xcrun', '--sdk', 'iphoneos', 'strip']
+          pkg-config = 'pkg-config'
+
+          [host_machine]
+          system = 'darwin'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+
+          [properties]
+          sys_root = '$SDK'
+
+          [built-in options]
+          c_args = ['-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK', '-I$HERE/metal/mali', '-I$HERE/metal/mali/linux-compat']
+          cpp_args = ['-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK', '-I$HERE/metal/mali', '-I$HERE/metal/mali/linux-compat']
+          c_link_args = ['-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK']
+          cpp_link_args = ['-arch', 'arm64', '-miphoneos-version-min=17.0', '-isysroot', '$SDK']
+          CROSS
+          sed -i '' 's/^          //' ios.cross
+          cat ios.cross
+      - name: Configure
+        env:
+          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig:/usr/local/lib/pkgconfig
+        run: |
+          meson setup build-ios mesa --cross-file ios.cross \
+            -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=panfrost \
+            -Dpanfrost-kmds=kbase -Dglx=disabled -Degl=disabled \
+            -Dllvm=enabled -Dtools= -Dvideo-codecs= -Dvalgrind=disabled \
+            -Dbuild-tests=false
+      - name: Build
+        run: meson compile -C build-ios
+      - name: Keep the Mach-O library
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-panvk
+          path: build-ios/src/panfrost/vulkan/libvulkan_panfrost*.dylib
