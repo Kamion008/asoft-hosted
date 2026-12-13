@@ -1,0 +1,11 @@
+--- a/src/util/u_cpu_detect.c
++++ b/src/util/u_cpu_detect.c
+@@ -786,7 +786,7 @@
+       available_cpus = MAX2(1, system_info.dwNumberOfProcessors);
+    }
+ #elif DETECT_OS_POSIX
+-#  if defined(HAS_SCHED_GETAFFINITY)
++#  if defined(HAS_SCHED_GETAFFINITY) && !DETECT_OS_APPLE
+    {
+       /* sched_setaffinity() can be used to further restrict the number of
+        * CPUs on which the process can run.  Use sched_getaffinity() to

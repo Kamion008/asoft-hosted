@@ -75,6 +75,10 @@ jobs:
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-darwin-image-modifier.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-darwin-fadvise.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-darwin-posix-fallocate.patch"
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-darwin-secure-getenv.patch"
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-darwin-aarch64-fpcr-builtins.patch"
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-darwin-sched-getaffinity.patch"
+          patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-clang-overflow-p-builtins.patch"
           patch -p1 -d mesa -i "$GITHUB_WORKSPACE/metal/mali/mesa-kbase-gs-bo-pool.patch"
       - name: Write the iOS cross file
         run: |

@@ -1,0 +1,11 @@
+--- a/src/util/os_misc.c
++++ b/src/util/os_misc.c
+@@ -265,7 +265,7 @@
+ {
+    const char *opt;
+    if (use_secure_getenv) {
+-#ifdef HAVE_SECURE_GETENV
++#if defined(HAVE_SECURE_GETENV) && !DETECT_OS_APPLE
+       opt = secure_getenv(name);
+ #else
+       opt = getenv(name);
